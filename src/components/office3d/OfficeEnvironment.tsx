@@ -155,6 +155,16 @@ function getBidvScreenTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+let cachedBidvMonitorTexture: THREE.Texture | null = null;
+function getBidvMonitorTexture(): THREE.Texture {
+  if (cachedBidvMonitorTexture) return cachedBidvMonitorTexture;
+  const loader = new THREE.TextureLoader();
+  const tex = loader.load('/bidv-screen.jpg');
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedBidvMonitorTexture = tex;
+  return tex;
+}
+
 const CubicleUnit: React.FC<{
   placement: CubiclePlacement;
   agent: AgentState | undefined;
@@ -163,6 +173,8 @@ const CubicleUnit: React.FC<{
 }> = ({ placement, agent, palette, isDark }) => {
   const lampRef = useRef<THREE.Mesh>(null);
   const ringRef = useRef<THREE.Mesh>(null);
+  const monitorTex = useMemo(() => getBidvMonitorTexture(), []);
+  const isAtDesk = agent?.zone === 'desk';
   const isWorking = agent?.status === 'working';
 
   useFrame(({ clock }) => {
@@ -266,15 +278,26 @@ const CubicleUnit: React.FC<{
         <boxGeometry args={[1.18, 0.6, 0.06]} />
         <meshStandardMaterial color="#182226" roughness={0.35} />
       </mesh>
-      {/* Monitor Screen (glows BIDV Emerald/Teal when agent is working) */}
+      {/* Monitor Screen: lights up with BIDV metallic wallpaper when robot is at desk, OFF (pure black) when robot leaves */}
       <mesh position={[0, 1.24, -0.415]}>
         <planeGeometry args={[1.08, 0.5]} />
-        <meshStandardMaterial
-          color={isWorking ? '#008A85' : isDark ? '#0B201F' : '#1E3A3A'}
-          emissive={isWorking ? '#00A39B' : '#004D4A'}
-          emissiveIntensity={isWorking ? 1.1 : 0.22}
-          roughness={0.2}
-        />
+        {isAtDesk ? (
+          <meshStandardMaterial
+            map={monitorTex}
+            emissiveMap={monitorTex}
+            emissive="#FFFFFF"
+            emissiveIntensity={isWorking ? 0.95 : 0.72}
+            roughness={0.18}
+          />
+        ) : (
+          <meshStandardMaterial
+            color="#05070A"
+            emissive="#000000"
+            emissiveIntensity={0}
+            roughness={0.22}
+            metalness={0.15}
+          />
+        )}
       </mesh>
 
       {/* Keyboard & Mouse */}

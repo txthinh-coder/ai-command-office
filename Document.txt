@@ -1,1 +1,10 @@
 Tài Liệu hướng dẫn sử dụng
+1. Tích hợp sẵn AI Thật (Gemini 4 API & Local Ollama) + Xem/Tải tệp kết quả
+Backend Proxy tích hợp thẳng vào Vite (aiMiddleware.ts, vite.config.ts):
+Dùng SDK chính thức @google/genai (client.interactions.create) với các model Gemini 4 mới nhất (Gemini 4 Neon → gemini-4-neon, Gemini 4 Carbon → gemini-4-carbon, Gemini 4 Argon → gemini-4-argon, Gemini 4 Hydrogen → gemini-4-hydrogen thay thế các bản 2.5 cũ) và gọi trực tiếp Local Ollama (qwen2.5 qua http://localhost:11434/api/chat).
+Không cần chạy thêm server phụ nào khác — vẫn chỉ cần 1 click start-dashboard.bat.
+Chuyển nhanh chế độ Demo / AI Thật & Cấu hình API (Header.tsx, ApiConfigModal.tsx):
+Bấm nút Cấu hình API trên thanh Header để dán GEMINI_API_KEY (lấy tại https://aistudio.google.com/apikey) hoặc đặt vào file .env (tham khảo mẫu .env.example).
+Khi chạy AI Thật, kết quả từ bước trước tự động truyền làm ngữ cảnh cho Agent bước sau xuyên suốt 6 bước DAG.
+Trình xem & tải tệp kết quả (ArtifactViewerModal.tsx):
+Sau khi Agent xuất tệp (spec.md, net_topology.yaml, deploy_playbook.yml, audit_report.json, qa_verification.xml, telemetry_digest.log), bạn có thể nhấp trực tiếp vào tên tệp trên ô DAG hoặc trong Nhật ký hoạt động để đọc, sao chép hoặc tải file về máy.

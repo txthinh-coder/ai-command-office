@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import { Beer, Compass, Eye, EyeOff, Users } from 'lucide-react';
+import { Beer, Box, Compass, Eye, EyeOff, Grid2X2, Users } from 'lucide-react';
 import { useOfficeStore } from '../../store/useOfficeStore';
 import { OfficeEnvironment } from './OfficeEnvironment';
 import { AgentCharacter } from './AgentCharacter';
@@ -108,6 +108,7 @@ export const OfficeScene: React.FC = () => {
   const triggerCameraReset = useOfficeStore((s) => s.triggerCameraReset);
   const sendIdleAgentsToLounge = useOfficeStore((s) => s.sendIdleAgentsToLounge);
   const gatherAllToDesks = useOfficeStore((s) => s.gatherAllToDesks);
+  const setOfficeDisplayMode = useOfficeStore((s) => s.setOfficeDisplayMode);
 
   const isDark = officeTheme === 'dark';
   const workingCount = agents.filter((a) => a.status === 'working').length;
@@ -121,9 +122,9 @@ export const OfficeScene: React.FC = () => {
           : 'bg-gradient-to-b from-[#E6F4F3] via-[#F2F9F8] to-[#E1F0EE]'
       }`}
     >
-      {/* Top-Left Live Status HUD (White & BIDV Emerald) */}
-      <div className="pointer-events-none absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-2.5 rounded-lg border border-[#B8D8D5] bg-white/92 px-3 py-1.5 text-xs text-[#0F2F2E] shadow-sm backdrop-blur-md">
+      {/* Top-Left Live Status HUD + 3D/2D Mode Switcher */}
+      <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2">
+        <div className="pointer-events-none flex items-center gap-2.5 rounded-lg border border-[#B8D8D5] bg-white/92 px-3 py-1.5 text-xs text-[#0F2F2E] shadow-sm backdrop-blur-md">
           <span className="font-bold text-[#006B68]">BIDV 3D Isometric Office</span>
           <span className="h-3.5 w-px bg-[#CFE4E2]" />
           <span className="flex items-center gap-1.5 font-medium">
@@ -134,6 +135,27 @@ export const OfficeScene: React.FC = () => {
             <span className="h-2 w-2 rounded-full bg-[#00A39B]" />
             <span>{idleCount} Giải lao uống bia</span>
           </span>
+        </div>
+
+        {/* 3D / 2D Switcher Pill */}
+        <div className="flex items-center rounded-lg border border-[#B8D8D5] bg-white/95 p-0.5 text-[11px] shadow-sm">
+          <button
+            type="button"
+            onClick={() => setOfficeDisplayMode('3d')}
+            className="flex items-center gap-1 rounded-md bg-[#006B68] px-2 py-1 font-bold text-white shadow-sm"
+          >
+            <Box className="h-3 w-3" />
+            <span>3D</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setOfficeDisplayMode('2d')}
+            className="flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-slate-600 transition hover:bg-[#E6F4F3] hover:text-[#006B68]"
+            title="Chuyển sang mô hình 2D siêu nhẹ"
+          >
+            <Grid2X2 className="h-3 w-3" />
+            <span>2D</span>
+          </button>
         </div>
       </div>
 

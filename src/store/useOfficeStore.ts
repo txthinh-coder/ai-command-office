@@ -3,12 +3,18 @@ import {
   AgentId,
   AgentState,
   AIModel,
+  ChatMessage,
   ExecutionMode,
   GeneratedArtifact,
   LogEntry,
+  OfficeDisplayMode,
   OfficeStateSnapshot,
   OfficeTheme,
   ProjectTemplate,
+  QuotaLimits,
+  SidebarTab,
+  TokenUsageInfo,
+  UsageRecord,
   ViewMode,
   WorkflowState,
   ZoneType,
@@ -114,7 +120,7 @@ const INITIAL_AGENTS: AgentState[] = [
     note: 'Chạy kiểm thử giả lập (dry-run), đối chiếu kết quả đầu ra và xác nhận đạt chuẩn QA.',
     accentColor: '#007A76',
     shirtColor: '#006B68',
-    model: 'Gemini 4 Hydrogen',
+    model: 'Gemini 3.5 Flash-Lite (Free)',
     status: 'idle',
     zone: 'lounge',
     currentTask: null,
@@ -130,7 +136,7 @@ const INITIAL_AGENTS: AgentState[] = [
     note: 'Thu thập nhật ký vận hành, phát hiện cảnh báo bất thường và tổng hợp báo cáo bàn giao.',
     accentColor: '#005C59',
     shirtColor: '#006B68',
-    model: 'Local Ollama - Qwen2.5',
+    model: 'OpenRouter Free (Auto)',
     status: 'idle',
     zone: 'lounge',
     currentTask: null,
@@ -143,6 +149,33 @@ const INITIAL_AGENTS: AgentState[] = [
 function nowTimeString(): string {
   const d = new Date();
   return d.toTimeString().slice(0, 8);
+}
+
+function nowFullTimestamp(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function appendLogToServer(
+  enabled: boolean,
+  category: 'CHAT' | 'TASK' | 'WORK' | 'SYSTEM',
+  actor: string | undefined,
+  message: string
+) {
+  if (!enabled) return;
+  void fetch('/api/logs/append', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      category,
+      actor,
+      message,
+      timestamp: nowFullTimestamp(),
+    }),
+  }).catch(() => {
+    // Ignore when static preview is running without Vite middleware
+  });
 }
 
 let logCounter = 1;
@@ -184,9 +217,119 @@ function buildDemoArtifactContent(agent: AgentState, prompt: string): string {
   }
 }
 
+function makeInitialChatHistories(): Record<AgentId, ChatMessage[]> {
+  const ts = nowTimeString();
+  const makeWelcome = (agent: AgentState): ChatMessage[] => [
+    {
+      id: `welcome-${agent.id}`,
+      role: 'assistant',
+      timestamp: ts,
+      model: agent.model,
+      content: `Chào sếp! Mình là ${agent.name} (${agent.role}).\nNhiệm vụ của mình: ${agent.note}\nBạn cần mình hỗ trợ hay kiểm tra nội dung gì cứ nhắn trực tiếp nhé!`,
+    },
+  ];
+
+  return {
+    'arch-lead': makeWelcome(INITIAL_AGENTS[0]),
+    'netops-lead': makeWelcome(INITIAL_AGENTS[1]),
+    'ansible-dev': makeWelcome(INITIAL_AGENTS[2]),
+    'sec-auditor': makeWelcome(INITIAL_AGENTS[3]),
+    'verifier-qa': makeWelcome(INITIAL_AGENTS[4]),
+    'log-hunter': makeWelcome(INITIAL_AGENTS[5]),
+  };
+}
+
+function buildDemoChatReply(
+  agent: AgentState,
+  userMessage: string,
+  latestArtifact?: GeneratedArtifact
+): string {
+  const lower = userMessage.toLowerCase();
+  if (lower.includes('bia') || lower.includes('giải lao') || lower.includes('uống')) {
+    return `🍺 Đã rõ sếp ơi! ${agent.name} đang nâng ly bia tươi giải lao ở góc Chill Pub đây. Khi nào sếp bấm chạy quy trình hoặc gọi về bàn là mình chạy vào xử lý ngay!`;
+  }
+  if (lower.includes('họp') || lower.includes('phòng họp')) {
+    return `👍 Mình đã di chuyển sang Phòng Họp sẵn sàng báo cáo phần "${agent.role}" rồi ạ!`;
+  }
+  if (lower.includes('file') || lower.includes('kết quả') || lower.includes('xuất')) {
+    if (latestArtifact) {
+      return `📄 Mình vừa xuất tệp **${latestArtifact.fileName}** lúc ${latestArtifact.createdAt}. Bạn có thể bấm trực tiếp vào thẻ \`${latestArtifact.fileName}\` trên sơ đồ DAG để xem toàn bộ nội dung hoặc tải về nhé!`;
+    }
+    return `📄 Đầu ra chuẩn của bước ${agent.stepOrder} là tệp \`${agent.outputFile}\`. Hiện mình chưa chạy phiên mới — bạn bấm "Giao Việc & Chạy Quy Trình" hoặc chuyển sang chế độ AI Thật để mình tạo nội dung chi tiết nhé!`;
+  }
+
+  return `[${agent.name} • ${agent.role}]\nMình đã ghi nhận yêu cầu: "${userMessage}".\n\nTheo phạm vi công việc (${agent.note}), mình đề xuất:\n1. Rà soát nhanh hiện trạng đầu vào và tiêu chuẩn kỹ thuật BIDV.\n2. Chuẩn hóa tham số cho tệp đầu ra \`${agent.outputFile}\`.\n3. Phối hợp bàn giao sang bước tiếp theo trong luồng DAG.\n\n(Mẹo: Bật chế độ "AI Thật" ở thanh Header để mình trả lời trực tiếp bằng ${agent.model} nhé!)`;
+}
+
 const STORAGE_KEY_API = 'bidv_ai_office_gemini_key';
+const STORAGE_KEY_GITHUB = 'bidv_ai_office_github_token';
+const STORAGE_KEY_GROQ = 'bidv_ai_office_groq_key';
+const STORAGE_KEY_OPENROUTER = 'bidv_ai_office_openrouter_key';
 const STORAGE_KEY_OLLAMA = 'bidv_ai_office_ollama_url';
+const STORAGE_KEY_OLLAMA_MODEL = 'bidv_ai_office_ollama_model';
 const STORAGE_KEY_MODE = 'bidv_ai_office_exec_mode';
+const STORAGE_KEY_USAGE = 'bidv_ai_office_usage_records_v1';
+const STORAGE_KEY_QUOTA = 'bidv_ai_office_quota_limits_v1';
+const STORAGE_KEY_DISPLAY_MODE = 'bidv_ai_office_display_mode';
+const STORAGE_KEY_AUTO_LOG = 'bidv_ai_office_auto_save_logs';
+
+const DEFAULT_QUOTA_LIMITS: QuotaLimits = {
+  geminiFiveHourReq: 150,
+  geminiWeeklyReq: 1000,
+  gptOpenFiveHourReq: 150,
+  gptOpenWeeklyReq: 1000,
+};
+
+function safeLoadUsageRecords(): UsageRecord[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY_USAGE);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as UsageRecord[];
+    if (!Array.isArray(parsed)) return [];
+    // Retain last 14 days
+    const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+    return parsed.filter((r) => r && typeof r.timestamp === 'number' && r.timestamp >= cutoff);
+  } catch {
+    return [];
+  }
+}
+
+function safeLoadQuotaLimits(): QuotaLimits {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY_QUOTA);
+    if (!raw) return DEFAULT_QUOTA_LIMITS;
+    return { ...DEFAULT_QUOTA_LIMITS, ...(JSON.parse(raw) as Partial<QuotaLimits>) };
+  } catch {
+    return DEFAULT_QUOTA_LIMITS;
+  }
+}
+
+function hasRequiredKeyForModel(
+  modelLabel: string,
+  state: {
+    geminiApiKey: string;
+    hasEnvGeminiKey: boolean;
+    githubToken: string;
+    hasEnvGithubToken: boolean;
+    groqApiKey: string;
+    hasEnvGroqKey: boolean;
+    openRouterApiKey: string;
+    hasEnvOpenRouterKey: boolean;
+  }
+): boolean {
+  const lower = modelLabel.toLowerCase();
+  if (lower.includes('ollama')) return true;
+  if (lower.includes('github models')) {
+    return Boolean(state.githubToken.trim()) || state.hasEnvGithubToken;
+  }
+  if (lower.includes('groq')) {
+    return Boolean(state.groqApiKey.trim()) || state.hasEnvGroqKey;
+  }
+  if (lower.includes('openrouter')) {
+    return Boolean(state.openRouterApiKey.trim()) || state.hasEnvOpenRouterKey;
+  }
+  return Boolean(state.geminiApiKey.trim()) || state.hasEnvGeminiKey;
+}
 
 function safeGetStorage(key: string, fallback = ''): string {
   try {
@@ -225,6 +368,7 @@ const ZONE_LABELS: Record<ZoneType, string> = {
 
 interface OfficeStore {
   viewMode: ViewMode;
+  officeDisplayMode: OfficeDisplayMode;
   officeTheme: OfficeTheme;
   showBadges: boolean;
   cameraResetToken: number;
@@ -235,16 +379,55 @@ interface OfficeStore {
   workflow: WorkflowState;
   logs: LogEntry[];
 
+  // Auto-save & manual export logs to logs/ directory
+  autoSaveLogs: boolean;
+  isSavingLog: boolean;
+  lastSavedLogPath: string | null;
+
   // Live API & Artifact state
   executionMode: ExecutionMode;
   geminiApiKey: string;
+  githubToken: string;
+  groqApiKey: string;
+  openRouterApiKey: string;
   ollamaUrl: string;
+  ollamaModel: string;
   hasEnvGeminiKey: boolean;
+  hasEnvGithubToken: boolean;
+  hasEnvGroqKey: boolean;
+  hasEnvOpenRouterKey: boolean;
   isApiModalOpen: boolean;
   generatedArtifacts: Record<string, GeneratedArtifact>;
   viewingArtifactFile: string | null;
 
+  // Parallel Chat & Layout Panel visibility
+  isChatPanelOpen: boolean;
+  sidebarTab: SidebarTab;
+  chatMessages: Record<AgentId, ChatMessage[]>;
+  chatLoadingAgentId: AgentId | null;
+
+  // Settings & Token Usage Quota state
+  isSettingsModalOpen: boolean;
+  usageRecords: UsageRecord[];
+  quotaLimits: QuotaLimits;
+  latestProviderRateLimits: Record<string, NonNullable<TokenUsageInfo['rateLimit']>>;
+
   setViewMode: (mode: ViewMode) => void;
+  setOfficeDisplayMode: (mode: OfficeDisplayMode) => void;
+  toggleAutoSaveLogs: () => void;
+  exportLogsToFolder: () => Promise<void>;
+  setChatPanelOpen: (open: boolean) => void;
+  toggleChatPanel: () => void;
+  setSettingsModalOpen: (open: boolean) => void;
+  recordTokenUsage: (
+    usage: TokenUsageInfo | undefined,
+    meta: { agentName?: string; source: 'workflow' | 'chat' | 'test' }
+  ) => void;
+  setQuotaLimits: (limits: QuotaLimits) => void;
+  resetUsageStats: () => void;
+  setSidebarTab: (tab: SidebarTab) => void;
+  sendChatMessage: (agentId: AgentId, text: string) => Promise<void>;
+  clearAgentChat: (agentId: AgentId) => void;
   toggleOfficeTheme: () => void;
   toggleBadges: () => void;
   triggerCameraReset: () => void;
@@ -261,7 +444,14 @@ interface OfficeStore {
   clearLogs: () => void;
 
   setExecutionMode: (mode: ExecutionMode) => void;
-  setApiSettings: (geminiApiKey: string, ollamaUrl: string) => void;
+  setApiSettings: (settings: {
+    geminiApiKey: string;
+    githubToken: string;
+    groqApiKey: string;
+    openRouterApiKey: string;
+    ollamaUrl: string;
+    ollamaModel: string;
+  }) => Promise<void>;
   setApiModalOpen: (open: boolean) => void;
   checkServerConfig: () => Promise<void>;
   openArtifactViewer: (fileName: string) => void;
@@ -273,8 +463,13 @@ interface OfficeStore {
 
 export const useOfficeStore = create<OfficeStore>((set, get) => ({
   viewMode: 'split',
+  officeDisplayMode:
+    safeGetStorage(STORAGE_KEY_DISPLAY_MODE, '3d') === '2d' ? '2d' : '3d',
   officeTheme: 'light',
   showBadges: true,
+  autoSaveLogs: safeGetStorage(STORAGE_KEY_AUTO_LOG, 'on') !== 'off',
+  isSavingLog: false,
+  lastSavedLogPath: null,
   cameraResetToken: 0,
   selectedProjectId: PROJECT_TEMPLATES[0].id,
   selectedAgentId: 'arch-lead',
@@ -303,13 +498,405 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
   executionMode:
     safeGetStorage(STORAGE_KEY_MODE, 'demo') === 'live' ? 'live' : 'demo',
   geminiApiKey: safeGetStorage(STORAGE_KEY_API, ''),
+  githubToken: safeGetStorage(STORAGE_KEY_GITHUB, ''),
+  groqApiKey: safeGetStorage(STORAGE_KEY_GROQ, ''),
+  openRouterApiKey: safeGetStorage(STORAGE_KEY_OPENROUTER, ''),
   ollamaUrl: safeGetStorage(STORAGE_KEY_OLLAMA, 'http://localhost:11434'),
+  ollamaModel: safeGetStorage(STORAGE_KEY_OLLAMA_MODEL, 'qwen2.5'),
   hasEnvGeminiKey: false,
+  hasEnvGithubToken: false,
+  hasEnvGroqKey: false,
+  hasEnvOpenRouterKey: false,
   isApiModalOpen: false,
   generatedArtifacts: {},
   viewingArtifactFile: null,
 
+  isChatPanelOpen: true,
+  sidebarTab: 'control',
+  chatMessages: makeInitialChatHistories(),
+  chatLoadingAgentId: null,
+
+  isSettingsModalOpen: false,
+  usageRecords: safeLoadUsageRecords(),
+  quotaLimits: safeLoadQuotaLimits(),
+  latestProviderRateLimits: {},
+
   setViewMode: (viewMode) => set({ viewMode }),
+
+  setOfficeDisplayMode: (officeDisplayMode) => {
+    safeSetStorage(STORAGE_KEY_DISPLAY_MODE, officeDisplayMode);
+    set({ officeDisplayMode });
+  },
+
+  toggleAutoSaveLogs: () =>
+    set((s) => {
+      const next = !s.autoSaveLogs;
+      safeSetStorage(STORAGE_KEY_AUTO_LOG, next ? 'on' : 'off');
+      return {
+        autoSaveLogs: next,
+        logs: [
+          ...s.logs.slice(-60),
+          makeLog({
+            level: 'info',
+            message: next
+              ? 'Đã BẬT tự động lưu nhật ký chat, giao việc và làm việc vào thư mục logs/.'
+              : 'Đã TẮT tự động lưu nhật ký vào thư mục logs/.',
+          }),
+        ],
+      };
+    }),
+
+  exportLogsToFolder: async () => {
+    const s = get();
+    if (s.isSavingLog) return;
+    set({ isSavingLog: true });
+
+    const todayPrefix = nowFullTimestamp().slice(0, 10);
+    const lines: string[] = [];
+
+    lines.push(`[${nowFullTimestamp()}] --- 1. NHAT KY GIAO VIEC & HOAT DONG 6 CHUYEN VIEN AI ---`);
+    s.logs.forEach((l) => {
+      const actor = l.agentName ? ` [${l.agentName}]` : '';
+      const art = l.artifact ? ` [FILE: ${l.artifact}]` : '';
+      lines.push(
+        `[${todayPrefix} ${l.timestamp}] [${l.level.toUpperCase()}]${actor} ${l.message}${art}`
+      );
+    });
+
+    lines.push('');
+    lines.push(`[${nowFullTimestamp()}] --- 2. LICH SU CHAT VOI 6 CHUYEN VIEN AI ---`);
+    s.agents.forEach((agent) => {
+      const msgs = s.chatMessages[agent.id] ?? [];
+      if (msgs.length === 0) return;
+      lines.push(`[${nowFullTimestamp()}] === Kenh Chat: ${agent.name} (${agent.role} | ${agent.model}) ===`);
+      msgs.forEach((m) => {
+        const sender = m.role === 'user' ? 'Nguoi dung' : agent.name;
+        const cleanBody = m.content.replace(/\r?\n/g, ' | ');
+        lines.push(`[${todayPrefix} ${m.timestamp}] [CHAT] [${sender}] ${cleanBody}`);
+      });
+    });
+
+    const artifacts = Object.values(s.generatedArtifacts);
+    if (artifacts.length > 0) {
+      lines.push('');
+      lines.push(`[${nowFullTimestamp()}] --- 3. DANH SACH TEP KET QUA DA TAO ---`);
+      artifacts.forEach((a) => {
+        lines.push(
+          `[${todayPrefix} ${a.createdAt}] [ARTIFACT] [${a.agentName} | ${a.model}] ${a.fileName} (${a.content.length} ky tu)`
+        );
+      });
+    }
+
+    try {
+      const res = await fetch('/api/logs/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lines }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        file?: string;
+        lineCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      set((curr) => ({
+        isSavingLog: false,
+        lastSavedLogPath: data.file ?? 'logs/',
+        logs: [
+          ...curr.logs.slice(-60),
+          makeLog({
+            level: 'success',
+            message: `✓ Đã lưu toàn bộ nhật ký (${data.lineCount ?? lines.length} dòng) vào ${data.file}`,
+          }),
+        ],
+      }));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      set((curr) => ({
+        isSavingLog: false,
+        logs: [
+          ...curr.logs.slice(-60),
+          makeLog({
+            level: 'warn',
+            message: `Không thể lưu log vào thư mục logs/: ${msg}`,
+          }),
+        ],
+      }));
+    }
+  },
+
+  setChatPanelOpen: (isChatPanelOpen) => set({ isChatPanelOpen }),
+
+  toggleChatPanel: () => set((s) => ({ isChatPanelOpen: !s.isChatPanelOpen })),
+
+  setSettingsModalOpen: (isSettingsModalOpen) => set({ isSettingsModalOpen }),
+
+  recordTokenUsage: (usage, meta) => {
+    if (!usage) return;
+    const entry: UsageRecord = {
+      id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      providerGroup: usage.providerGroup,
+      provider: usage.provider,
+      model: usage.model,
+      agentName: meta.agentName,
+      source: meta.source,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      totalTokens: usage.totalTokens,
+    };
+    set((s) => {
+      const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+      const updated = [
+        ...s.usageRecords.filter((r) => r.timestamp >= cutoff),
+        entry,
+      ].slice(-1500);
+      safeSetStorage(STORAGE_KEY_USAGE, JSON.stringify(updated));
+      return {
+        usageRecords: updated,
+        latestProviderRateLimits: usage.rateLimit
+          ? {
+              ...s.latestProviderRateLimits,
+              [usage.provider]: usage.rateLimit,
+            }
+          : s.latestProviderRateLimits,
+      };
+    });
+  },
+
+  setQuotaLimits: (quotaLimits) => {
+    safeSetStorage(STORAGE_KEY_QUOTA, JSON.stringify(quotaLimits));
+    set({ quotaLimits });
+  },
+
+  resetUsageStats: () => {
+    safeSetStorage(STORAGE_KEY_USAGE, '');
+    set({ usageRecords: [], latestProviderRateLimits: {} });
+  },
+
+  setSidebarTab: (sidebarTab) => set({ sidebarTab }),
+
+  clearAgentChat: (agentId) =>
+    set((s) => {
+      const agent = s.agents.find((a) => a.id === agentId) ?? INITIAL_AGENTS[0];
+      return {
+        chatMessages: {
+          ...s.chatMessages,
+          [agentId]: [
+            {
+              id: `welcome-reset-${Date.now()}`,
+              role: 'assistant',
+              timestamp: nowTimeString(),
+              model: agent.model,
+              content: `Đã làm mới khung chat! Mình là ${agent.name} (${agent.role}) — bạn cần trao đổi nội dung gì tiếp theo?`,
+            },
+          ],
+        },
+      };
+    }),
+
+  sendChatMessage: async (agentId, rawText) => {
+    const text = rawText.trim();
+    if (!text) return;
+
+    const state = get();
+    const agent = state.agents.find((a) => a.id === agentId);
+    if (!agent || state.chatLoadingAgentId === agentId) return;
+
+    const userMsg: ChatMessage = {
+      id: `msg-u-${Date.now()}`,
+      role: 'user',
+      content: text,
+      timestamp: nowTimeString(),
+    };
+
+    // Quick natural-language movement cue in 3D office
+    const lower = text.toLowerCase();
+    const zoneHint: ZoneType | null = lower.includes('phòng họp')
+      ? 'meeting'
+      : lower.includes('uống bia') || lower.includes('giải lao')
+      ? 'lounge'
+      : lower.includes('về bàn') || lower.includes('bàn làm việc')
+      ? 'desk'
+      : null;
+
+    set((s) => ({
+      selectedAgentId: agentId,
+      chatLoadingAgentId: agentId,
+      agents: zoneHint
+        ? s.agents.map((a) => (a.id === agentId ? { ...a, zone: zoneHint } : a))
+        : s.agents,
+      chatMessages: {
+        ...s.chatMessages,
+        [agentId]: [...(s.chatMessages[agentId] ?? []), userMsg],
+      },
+      logs: [
+        ...s.logs.slice(-60),
+        makeLog({
+          agentId,
+          agentName: agent.name,
+          level: 'info',
+          message: `Chat tới ${agent.name}: "${text.slice(0, 65)}${text.length > 65 ? '...' : ''}"`,
+        }),
+      ],
+    }));
+
+    appendLogToServer(
+      get().autoSaveLogs,
+      'CHAT',
+      `User -> ${agent.name}`,
+      text
+    );
+
+    const latestArtifact = state.generatedArtifacts[agent.outputFile] ?? null;
+
+    // LIVE AI CHAT MODE
+    if (state.executionMode === 'live') {
+      if (!hasRequiredKeyForModel(agent.model, state)) {
+        set((s) => ({
+          chatLoadingAgentId: null,
+          isApiModalOpen: true,
+          chatMessages: {
+            ...s.chatMessages,
+            [agentId]: [
+              ...(s.chatMessages[agentId] ?? []),
+              {
+                id: `msg-err-${Date.now()}`,
+                role: 'assistant',
+                timestamp: nowTimeString(),
+                content: `⚠️ Model "${agent.model}" cần API Key tương ứng ở chế độ AI Thật. Bạn nhập key trong hộp thoại vừa mở (hoặc chọn model Free khác / chế độ Demo) để chat ngay nhé!`,
+              },
+            ],
+          },
+        }));
+        return;
+      }
+
+      try {
+        const updatedHistory = [...(get().chatMessages[agentId] ?? [])].map((m) => ({
+          role: m.role,
+          content: m.content,
+        }));
+
+        const res = await fetch('/api/agent-chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            agentId: agent.id,
+            agentName: agent.name,
+            agentRole: agent.role,
+            agentNote: agent.note,
+            modelLabel: agent.model,
+            messages: updatedHistory,
+            projectPrompt: state.taskInput,
+            latestArtifact: latestArtifact
+              ? { fileName: latestArtifact.fileName, content: latestArtifact.content }
+              : null,
+            apiKey: state.geminiApiKey || undefined,
+            githubToken: state.githubToken || undefined,
+            groqApiKey: state.groqApiKey || undefined,
+            openRouterApiKey: state.openRouterApiKey || undefined,
+            ollamaUrl: state.ollamaUrl || undefined,
+            ollamaModel: state.ollamaModel || undefined,
+          }),
+        });
+
+        const data = (await res.json()) as {
+          reply?: string;
+          resolvedModel?: string;
+          usage?: TokenUsageInfo;
+          error?: string;
+        };
+
+        if (!res.ok || data.error) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        get().recordTokenUsage(data.usage, {
+          agentName: agent.name,
+          source: 'chat',
+        });
+
+        const assistantMsg: ChatMessage = {
+          id: `msg-a-${Date.now()}`,
+          role: 'assistant',
+          content: data.reply || 'Mình đã tiếp nhận yêu cầu của bạn.',
+          timestamp: nowTimeString(),
+          model: `${agent.model}${data.resolvedModel ? ` (${data.resolvedModel})` : ''}`,
+          isLive: true,
+        };
+
+        appendLogToServer(
+          get().autoSaveLogs,
+          'CHAT',
+          `${agent.name} (${assistantMsg.model ?? agent.model})`,
+          assistantMsg.content
+        );
+
+        set((s) => ({
+          chatLoadingAgentId: null,
+          chatMessages: {
+            ...s.chatMessages,
+            [agentId]: [...(s.chatMessages[agentId] ?? []), assistantMsg],
+          },
+        }));
+        return;
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        set((s) => ({
+          chatLoadingAgentId: null,
+          chatMessages: {
+            ...s.chatMessages,
+            [agentId]: [
+              ...(s.chatMessages[agentId] ?? []),
+              {
+                id: `msg-a-err-${Date.now()}`,
+                role: 'assistant',
+                timestamp: nowTimeString(),
+                content: `⚠️ Không thể kết nối AI thật (${errMsg}). Bạn có thể kiểm tra lại Cấu hình API hoặc chuyển sang chế độ Demo.`,
+              },
+            ],
+          },
+        }));
+        return;
+      }
+    }
+
+    // DEMO CHAT MODE (smooth 650ms simulated reply)
+    window.setTimeout(() => {
+      const current = get();
+      const freshAgent = current.agents.find((a) => a.id === agentId) ?? agent;
+      const replyText = buildDemoChatReply(
+        freshAgent,
+        text,
+        current.generatedArtifacts[freshAgent.outputFile]
+      );
+      const assistantMsg: ChatMessage = {
+        id: `msg-a-${Date.now()}`,
+        role: 'assistant',
+        content: replyText,
+        timestamp: nowTimeString(),
+        model: `${freshAgent.model} (Demo)`,
+        isLive: false,
+      };
+      appendLogToServer(
+        get().autoSaveLogs,
+        'CHAT',
+        `${freshAgent.name} (Demo)`,
+        replyText
+      );
+      set((s) => ({
+        chatLoadingAgentId: null,
+        chatMessages: {
+          ...s.chatMessages,
+          [agentId]: [...(s.chatMessages[agentId] ?? []), assistantMsg],
+        },
+      }));
+    }, 650);
+  },
 
   toggleOfficeTheme: () =>
     set((s) => ({ officeTheme: s.officeTheme === 'dark' ? 'light' : 'dark' })),
@@ -431,21 +1018,75 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
     }));
   },
 
-  setApiSettings: (geminiApiKey, ollamaUrl) => {
-    const cleanKey = geminiApiKey.trim();
+  setApiSettings: async ({
+    geminiApiKey,
+    githubToken,
+    groqApiKey,
+    openRouterApiKey,
+    ollamaUrl,
+    ollamaModel,
+  }) => {
+    const cleanGemini = geminiApiKey.trim();
+    const cleanGithub = githubToken.trim();
+    const cleanGroq = groqApiKey.trim();
+    const cleanOpenRouter = openRouterApiKey.trim();
     const cleanOllama = ollamaUrl.trim() || 'http://localhost:11434';
-    safeSetStorage(STORAGE_KEY_API, cleanKey);
+    const cleanOllamaModel = ollamaModel.trim() || 'qwen2.5';
+    safeSetStorage(STORAGE_KEY_API, cleanGemini);
+    safeSetStorage(STORAGE_KEY_GITHUB, cleanGithub);
+    safeSetStorage(STORAGE_KEY_GROQ, cleanGroq);
+    safeSetStorage(STORAGE_KEY_OPENROUTER, cleanOpenRouter);
     safeSetStorage(STORAGE_KEY_OLLAMA, cleanOllama);
+    safeSetStorage(STORAGE_KEY_OLLAMA_MODEL, cleanOllamaModel);
+
+    let savedToDotEnv = false;
+    try {
+      const res = await fetch('/api/save-env', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          geminiApiKey: cleanGemini,
+          githubToken: cleanGithub,
+          groqApiKey: cleanGroq,
+          openRouterApiKey: cleanOpenRouter,
+          ollamaUrl: cleanOllama,
+          ollamaModel: cleanOllamaModel,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          saved?: boolean;
+          hasEnvGeminiKey?: boolean;
+          hasEnvGithubToken?: boolean;
+          hasEnvGroqKey?: boolean;
+          hasEnvOpenRouterKey?: boolean;
+        };
+        savedToDotEnv = Boolean(data.saved);
+        set({
+          hasEnvGeminiKey: Boolean(data.hasEnvGeminiKey),
+          hasEnvGithubToken: Boolean(data.hasEnvGithubToken),
+          hasEnvGroqKey: Boolean(data.hasEnvGroqKey),
+          hasEnvOpenRouterKey: Boolean(data.hasEnvOpenRouterKey),
+        });
+      }
+    } catch {
+      // Ignore when dev server proxy isn't running
+    }
+
     set((s) => ({
-      geminiApiKey: cleanKey,
+      geminiApiKey: cleanGemini,
+      githubToken: cleanGithub,
+      groqApiKey: cleanGroq,
+      openRouterApiKey: cleanOpenRouter,
       ollamaUrl: cleanOllama,
+      ollamaModel: cleanOllamaModel,
       logs: [
         ...s.logs.slice(-60),
         makeLog({
           level: 'success',
-          message: cleanKey
-            ? 'Đã lưu cấu hình Gemini API Key & địa chỉ Ollama cục bộ trên trình duyệt.'
-            : 'Đã cập nhật cấu hình API (sẽ dùng GEMINI_API_KEY từ file .env nếu có).',
+          message: savedToDotEnv
+            ? 'Đã lưu cấu hình API & Local Ollama vào trình duyệt và tự động ghi vào file .env!'
+            : 'Đã lưu cấu hình API & Local Ollama vào bộ nhớ cục bộ của trình duyệt.',
         }),
       ],
     }));
@@ -459,11 +1100,19 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
       if (!res.ok) return;
       const data = (await res.json()) as {
         hasEnvGeminiKey?: boolean;
+        hasEnvGithubToken?: boolean;
+        hasEnvGroqKey?: boolean;
+        hasEnvOpenRouterKey?: boolean;
         ollamaUrl?: string;
+        ollamaModel?: string;
       };
       set((s) => ({
         hasEnvGeminiKey: Boolean(data.hasEnvGeminiKey),
+        hasEnvGithubToken: Boolean(data.hasEnvGithubToken),
+        hasEnvGroqKey: Boolean(data.hasEnvGroqKey),
+        hasEnvOpenRouterKey: Boolean(data.hasEnvOpenRouterKey),
         ollamaUrl: s.ollamaUrl || data.ollamaUrl || 'http://localhost:11434',
+        ollamaModel: s.ollamaModel || data.ollamaModel || 'qwen2.5',
       }));
     } catch {
       // Dev server middleware unavailable (e.g., static preview)
@@ -508,20 +1157,26 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
       state.taskInput.trim() || 'Kiểm tra cấu hình hệ thống và xuất script tự động hóa';
     const orderedAgents = [...state.agents].sort((a, b) => a.stepOrder - b.stepOrder);
 
+    appendLogToServer(
+      state.autoSaveLogs,
+      'TASK',
+      state.executionMode === 'live' ? 'Giao việc (AI Thật)' : 'Giao việc (Demo)',
+      promptText
+    );
+
     // ================= LIVE AI EXECUTION MODE =================
     if (state.executionMode === 'live') {
-      const hasAnyGeminiAgent = orderedAgents.some(
-        (a) => !a.model.toLowerCase().includes('ollama')
+      const missingAgent = orderedAgents.find(
+        (a) => !hasRequiredKeyForModel(a.model, state)
       );
-      if (hasAnyGeminiAgent && !state.geminiApiKey.trim() && !state.hasEnvGeminiKey) {
+      if (missingAgent) {
         set((s) => ({
           isApiModalOpen: true,
           logs: [
             ...s.logs.slice(-60),
             makeLog({
               level: 'warn',
-              message:
-                'Chế độ AI Thật cần GEMINI_API_KEY (từ file .env hoặc nhập tại ô Cấu hình API). Đã mở hộp thoại cấu hình.',
+              message: `Agent ${missingAgent.name} đang chọn "${missingAgent.model}" nhưng chưa có API Key tương ứng. Hãy nhập key miễn phí trong Cấu hình API (hoặc chuyển tất cả Agent sang model đã có key / chế độ Demo).`,
             }),
           ],
         }));
@@ -616,19 +1271,29 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
                 projectPrompt: promptText,
                 previousOutputs,
                 apiKey: latestState.geminiApiKey || undefined,
+                githubToken: latestState.githubToken || undefined,
+                groqApiKey: latestState.groqApiKey || undefined,
+                openRouterApiKey: latestState.openRouterApiKey || undefined,
                 ollamaUrl: latestState.ollamaUrl || undefined,
+                ollamaModel: latestState.ollamaModel || undefined,
               }),
             });
 
             const data = (await res.json()) as {
               content?: string;
               resolvedModel?: string;
+              usage?: TokenUsageInfo;
               error?: string;
             };
 
             if (!res.ok || data.error) {
               throw new Error(data.error || `HTTP ${res.status}`);
             }
+
+            get().recordTokenUsage(data.usage, {
+              agentName: agent.name,
+              source: 'workflow',
+            });
 
             const outputContent = data.content || '# Không có dữ liệu trả về.';
             previousOutputs.push({
@@ -651,6 +1316,13 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
               createdAt: nowTimeString(),
               isLive: true,
             };
+
+            appendLogToServer(
+              get().autoSaveLogs,
+              'WORK',
+              `${agent.name} (${artifactObj.model})`,
+              `Hoàn thành bước ${index + 1}/6 -> xuất tệp ${agent.outputFile}: ${outputContent.slice(0, 260)}`
+            );
 
             set((s) => ({
               agents: s.agents.map((a) =>
@@ -822,6 +1494,12 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
           createdAt: nowTimeString(),
           isLive: false,
         };
+        appendLogToServer(
+          get().autoSaveLogs,
+          'WORK',
+          `${agent.name} (Demo)`,
+          `Bước ${index + 1}/6 xuất tệp ${agent.outputFile} — ${latestAgent.note}`
+        );
         set((s) => ({
           agents: s.agents.map((a) =>
             a.id === agent.id ? { ...a, lastArtifact: a.outputFile } : a

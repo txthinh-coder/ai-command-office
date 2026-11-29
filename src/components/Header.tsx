@@ -4,7 +4,9 @@ import {
   Columns2,
   GitBranch,
   KeyRound,
+  MessageSquareText,
   Moon,
+  Settings,
   Sparkles,
   Sun,
 } from 'lucide-react';
@@ -30,14 +32,27 @@ export const Header: React.FC = () => {
   const officeTheme = useOfficeStore((s) => s.officeTheme);
   const isRunning = useOfficeStore((s) => s.workflow.isRunning);
   const executionMode = useOfficeStore((s) => s.executionMode);
-  const hasGeminiKey = useOfficeStore(
-    (s) => Boolean(s.geminiApiKey.trim()) || s.hasEnvGeminiKey
+  const hasAnyAiKey = useOfficeStore(
+    (s) =>
+      Boolean(s.geminiApiKey.trim()) ||
+      s.hasEnvGeminiKey ||
+      Boolean(s.githubToken.trim()) ||
+      s.hasEnvGithubToken ||
+      Boolean(s.groqApiKey.trim()) ||
+      s.hasEnvGroqKey ||
+      Boolean(s.openRouterApiKey.trim()) ||
+      s.hasEnvOpenRouterKey
   );
+
+  const totalUsageReqs = useOfficeStore((s) => s.usageRecords.length);
+  const isChatPanelOpen = useOfficeStore((s) => s.isChatPanelOpen);
 
   const setViewMode = useOfficeStore((s) => s.setViewMode);
   const toggleOfficeTheme = useOfficeStore((s) => s.toggleOfficeTheme);
   const setExecutionMode = useOfficeStore((s) => s.setExecutionMode);
   const setApiModalOpen = useOfficeStore((s) => s.setApiModalOpen);
+  const setSettingsModalOpen = useOfficeStore((s) => s.setSettingsModalOpen);
+  const toggleChatPanel = useOfficeStore((s) => s.toggleChatPanel);
 
   return (
     <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#005552] bg-gradient-to-r from-[#005B58] via-[#006B68] to-[#007B77] px-4 shadow-md">
@@ -142,11 +157,42 @@ export const Header: React.FC = () => {
         >
           <span
             className={`h-2 w-2 rounded-full ${
-              hasGeminiKey ? 'bg-emerald-300' : 'bg-[#FFC62F]'
+              hasAnyAiKey ? 'bg-emerald-300' : 'bg-[#FFC62F]'
             }`}
           />
           <KeyRound className="h-3.5 w-3.5" />
           <span className="hidden lg:inline">Cấu hình API</span>
+        </button>
+
+        {/* Toggle Parallel Employee Chat Panel */}
+        <button
+          type="button"
+          onClick={toggleChatPanel}
+          className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+            isChatPanelOpen
+              ? 'border-white bg-white text-[#006B68] shadow-sm'
+              : 'border-white/30 bg-white/12 text-white hover:bg-white hover:text-[#006B68]'
+          }`}
+          title="Bật / Ẩn khung Chat Nhân viên song song bên phải"
+        >
+          <MessageSquareText className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">Chat AI</span>
+        </button>
+
+        {/* Settings & Token Quota Button */}
+        <button
+          type="button"
+          onClick={() => setSettingsModalOpen(true)}
+          className="flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/12 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-white hover:text-[#006B68]"
+          title="Settings — Xem số lượng Request, Token & Hạn mức còn lại"
+        >
+          <Settings className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">Settings</span>
+          {totalUsageReqs > 0 && (
+            <span className="rounded-full bg-[#FFC62F] px-1.5 py-0.2 text-[9.5px] font-extrabold text-[#004D4A]">
+              {totalUsageReqs}
+            </span>
+          )}
         </button>
 
         {/* 3D Light/Dark Mode Toggle */}

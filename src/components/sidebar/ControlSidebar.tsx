@@ -1,11 +1,14 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Beer,
   Briefcase,
   FolderKanban,
   KeyRound,
+  MessageSquareText,
   Monitor,
   Play,
+  Save,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Terminal,
@@ -14,6 +17,7 @@ import {
 } from 'lucide-react';
 import { PROJECT_TEMPLATES, useOfficeStore } from '../../store/useOfficeStore';
 import { AI_MODELS, AIModel, ZoneType } from '../../types/office';
+import { ResizeHandle } from '../ResizeHandle';
 
 const ZONE_TEXT: Record<ZoneType, string> = {
   desk: 'Bàn làm việc',
@@ -30,6 +34,9 @@ export const ControlSidebar: React.FC = () => {
   const logs = useOfficeStore((s) => s.logs);
   const executionMode = useOfficeStore((s) => s.executionMode);
   const generatedArtifacts = useOfficeStore((s) => s.generatedArtifacts);
+  const isChatPanelOpen = useOfficeStore((s) => s.isChatPanelOpen);
+  const autoSaveLogs = useOfficeStore((s) => s.autoSaveLogs);
+  const isSavingLog = useOfficeStore((s) => s.isSavingLog);
 
   const selectAgent = useOfficeStore((s) => s.selectAgent);
   const setProject = useOfficeStore((s) => s.setProject);
@@ -42,7 +49,12 @@ export const ControlSidebar: React.FC = () => {
   const clearLogs = useOfficeStore((s) => s.clearLogs);
   const setApiModalOpen = useOfficeStore((s) => s.setApiModalOpen);
   const openArtifactViewer = useOfficeStore((s) => s.openArtifactViewer);
+  const setChatPanelOpen = useOfficeStore((s) => s.setChatPanelOpen);
+  const toggleAutoSaveLogs = useOfficeStore((s) => s.toggleAutoSaveLogs);
+  const exportLogsToFolder = useOfficeStore((s) => s.exportLogsToFolder);
 
+  // Draggable vertical height for Live Activity Log panel
+  const [logHeight, setLogHeight] = useState(175);
   const logEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,14 +65,33 @@ export const ControlSidebar: React.FC = () => {
     agents.find((a) => a.id === selectedAgentId) ?? agents[0];
 
   return (
-    <aside className="flex h-full w-full flex-col border-l border-[#CFE4E2] bg-white text-[#0F2F2E]">
+    <aside className="flex h-full w-full flex-col bg-white text-[#0F2F2E]">
+      {/* Panel Title Bar */}
+      <div className="flex shrink-0 items-center justify-between border-b border-[#CFE4E2] bg-[#F2F8F7] px-3 py-2">
+        <div className="flex items-center gap-1.5 text-xs font-bold text-[#006B68]">
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span>Bảng Điều Phối AI</span>
+        </div>
+        {!isChatPanelOpen && (
+          <button
+            type="button"
+            onClick={() => setChatPanelOpen(true)}
+            className="flex items-center gap-1 rounded-full border border-[#B8D8D5] bg-white px-2 py-0.5 text-[10px] font-bold text-[#006B68] transition hover:bg-[#006B68] hover:text-white"
+            title="Mở khung Chat Nhân viên song song bên phải"
+          >
+            <MessageSquareText className="h-3 w-3" />
+            <span>Mở Chat</span>
+          </button>
+        )}
+      </div>
+
       {/* Scrollable upper controls */}
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3 min-h-0">
         {/* 1. Project & AI Model Config */}
         <section className="rounded-xl border border-[#D4E7E5] bg-[#F7FBFB] p-2.5 shadow-[0_1px_2px_rgba(0,107,104,0.04)]">
           <div className="mb-1.5 flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#006B68]">
             <FolderKanban className="h-3.5 w-3.5" />
-            <span>Dự án & Cấu hình Model AI</span>
+            <span>Dự án &amp; Cấu hình Model AI</span>
           </div>
 
           <select
@@ -101,7 +132,7 @@ export const ControlSidebar: React.FC = () => {
                     <span className="truncate text-[11px] font-bold text-[#0F2F2E]">
                       {agent.name}
                     </span>
-                    <span className="hidden xl:inline truncate text-[9.5px] text-slate-500">
+                    <span className="hidden 2xl:inline truncate text-[9.5px] text-slate-500">
                       • {ZONE_TEXT[agent.zone]}
                     </span>
                   </div>
@@ -112,7 +143,7 @@ export const ControlSidebar: React.FC = () => {
                     onChange={(e) =>
                       setAgentModel(agent.id, e.target.value as AIModel)
                     }
-                    className="max-w-[144px] shrink-0 rounded-md border border-[#C6DFDC] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#00524F] outline-none focus:border-[#006B68]"
+                    className="max-w-[146px] shrink-0 rounded-md border border-[#C6DFDC] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#00524F] outline-none focus:border-[#006B68]"
                   >
                     {AI_MODELS.map((m) => (
                       <option key={m} value={m}>
@@ -226,7 +257,7 @@ export const ControlSidebar: React.FC = () => {
             rows={2}
             value={taskInput}
             onChange={(e) => setTaskInput(e.target.value)}
-            placeholder="Nhập yêu cầu cho đội ngũ Chuyên viên AI..."
+            placeholder="Nhập yêu cầu cho đội ngũ Robot AI..."
             className="w-full resize-none rounded-lg border border-[#BED9D6] bg-white p-2 text-xs leading-snug text-[#0F2F2E] placeholder-slate-400 outline-none transition focus:border-[#006B68] focus:ring-2 focus:ring-[#006B68]/15"
           />
 
@@ -265,21 +296,72 @@ export const ControlSidebar: React.FC = () => {
         </section>
       </div>
 
+      {/* Draggable Horizontal Splitter for Live Activity Log */}
+      <ResizeHandle
+        direction="vertical"
+        onDrag={(dy) =>
+          setLogHeight((h) => Math.max(95, Math.min(420, h - dy)))
+        }
+        onReset={() => setLogHeight(175)}
+        title="Kéo lên/xuống để chỉnh chiều cao Nhật ký hoạt động (nhấp đúp để đặt lại)"
+      />
+
       {/* 4. Live Activity Log Panel */}
-      <section className="flex h-[175px] shrink-0 flex-col border-t border-[#CFE4E2] bg-[#F2F8F7]">
-        <div className="flex items-center justify-between border-b border-[#D7E9E7] bg-white px-3 py-1.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#006B68]">
-            <Terminal className="h-3.5 w-3.5 text-[#006B68]" />
-            <span>Nhật ký hoạt động (Live Activity Log)</span>
+      <section
+        style={{ height: `${logHeight}px` }}
+        className="flex shrink-0 flex-col bg-[#F2F8F7]"
+      >
+        <div className="flex items-center justify-between gap-1.5 border-b border-[#D7E9E7] bg-white px-2.5 py-1.5">
+          <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-bold text-[#006B68]">
+            <Terminal className="h-3.5 w-3.5 shrink-0 text-[#006B68]" />
+            <span className="truncate">Nhật ký (Log)</span>
           </div>
-          <button
-            type="button"
-            onClick={clearLogs}
-            className="rounded p-1 text-slate-400 transition hover:bg-[#E6F4F3] hover:text-[#006B68]"
-            title="Xóa nhật ký"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {/* ON/OFF Auto-save to logs/ toggle */}
+            <button
+              type="button"
+              onClick={toggleAutoSaveLogs}
+              className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-bold transition ${
+                autoSaveLogs
+                  ? 'border-[#006B68] bg-[#E6F4F3] text-[#005B58]'
+                  : 'border-slate-300 bg-slate-100 text-slate-500 hover:bg-slate-200'
+              }`}
+              title={
+                autoSaveLogs
+                  ? 'Tự động lưu log vào thư mục logs/: ĐANG BẬT (nhấp để tắt)'
+                  : 'Tự động lưu log vào thư mục logs/: ĐANG TẮT (nhấp để bật)'
+              }
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  autoSaveLogs ? 'bg-emerald-500' : 'bg-slate-400'
+                }`}
+              />
+              <span>Auto: {autoSaveLogs ? 'ON' : 'OFF'}</span>
+            </button>
+
+            {/* Manual Save Log Snapshot to logs/ folder */}
+            <button
+              type="button"
+              disabled={isSavingLog}
+              onClick={() => void exportLogsToFolder()}
+              className="flex items-center gap-1 rounded-md border border-[#B8D8D5] bg-[#006B68] px-2 py-0.5 text-[10px] font-bold text-white shadow-sm transition hover:bg-[#005552] disabled:opacity-60"
+              title="Lưu toàn bộ log chat, giao việc và làm việc (có mốc thời gian) vào thư mục logs/"
+            >
+              <Save className="h-3 w-3" />
+              <span>{isSavingLog ? 'Đang lưu...' : 'Lưu Log'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={clearLogs}
+              className="rounded p-1 text-slate-400 transition hover:bg-[#E6F4F3] hover:text-[#006B68]"
+              title="Xóa nhật ký hiển thị"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2.5 font-mono text-[10.5px] leading-relaxed space-y-1.5">

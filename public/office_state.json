@@ -39,7 +39,7 @@
     },
     {
       "id": "verifier-qa",
-      "model": "Gemini 4 Hydrogen",
+      "model": "Gemini 3.5 Flash-Lite (Free)",
       "note": "Chạy kiểm thử giả lập (dry-run), đối chiếu kết quả đầu ra và xác nhận đạt chuẩn QA.",
       "status": "idle",
       "zone": "lounge",
@@ -48,7 +48,7 @@
     },
     {
       "id": "log-hunter",
-      "model": "Local Ollama - Qwen2.5",
+      "model": "OpenRouter Free (Auto)",
       "note": "Thu thập nhật ký vận hành, phát hiện cảnh báo bất thường và tổng hợp báo cáo bàn giao.",
       "status": "idle",
       "zone": "lounge",
