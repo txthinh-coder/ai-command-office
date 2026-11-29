@@ -1,0 +1,66 @@
+{
+  "projectId": "infra-auto",
+  "agents": [
+    {
+      "id": "arch-lead",
+      "model": "Gemini 4 Neon",
+      "note": "Tiếp nhận yêu cầu, phân tích giải pháp tổng thể và xuất bản đặc tả kỹ thuật (spec.md).",
+      "status": "idle",
+      "zone": "lounge",
+      "currentTask": null,
+      "lastArtifact": null
+    },
+    {
+      "id": "netops-lead",
+      "model": "Gemini 4 Carbon",
+      "note": "Kiểm tra sơ đồ mạng, VLAN, tường lửa và chuẩn hóa cấu hình máy chủ (net_topology.yaml).",
+      "status": "idle",
+      "zone": "lounge",
+      "currentTask": null,
+      "lastArtifact": null
+    },
+    {
+      "id": "ansible-dev",
+      "model": "Gemini 4 Argon",
+      "note": "Viết mã kịch bản tự động hóa triển khai cấu hình hàng loạt an toàn (deploy_playbook.yml).",
+      "status": "idle",
+      "zone": "lounge",
+      "currentTask": null,
+      "lastArtifact": null
+    },
+    {
+      "id": "sec-auditor",
+      "model": "Gemini 4 Carbon",
+      "note": "Đánh giá tuân thủ tiêu chuẩn an toàn thông tin, quét lỗ hổng và xuất audit_report.json.",
+      "status": "idle",
+      "zone": "lounge",
+      "currentTask": null,
+      "lastArtifact": null
+    },
+    {
+      "id": "verifier-qa",
+      "model": "Gemini 4 Hydrogen",
+      "note": "Chạy kiểm thử giả lập (dry-run), đối chiếu kết quả đầu ra và xác nhận đạt chuẩn QA.",
+      "status": "idle",
+      "zone": "lounge",
+      "currentTask": null,
+      "lastArtifact": null
+    },
+    {
+      "id": "log-hunter",
+      "model": "Local Ollama - Qwen2.5",
+      "note": "Thu thập nhật ký vận hành, phát hiện cảnh báo bất thường và tổng hợp báo cáo bàn giao.",
+      "status": "idle",
+      "zone": "lounge",
+      "currentTask": null,
+      "lastArtifact": null
+    }
+  ],
+  "workflow": {
+    "isRunning": false,
+    "activeStepIndex": -1,
+    "completedAgents": [],
+    "activeEdgeId": null,
+    "activePrompt": null
+  }
+}
