@@ -1,16 +1,16 @@
-export type AgentId =
-  | 'arch-lead'
-  | 'netops-lead'
-  | 'ansible-dev'
-  | 'sec-auditor'
-  | 'verifier-qa'
-  | 'log-hunter';
+export type AgentId = string;
 
 export type AgentStatus = 'idle' | 'working';
 
 export type ZoneType = 'desk' | 'lounge' | 'meeting';
 
-export type ViewMode = 'office' | 'split' | 'workflow';
+export type ViewMode =
+  | 'office'
+  | 'split'
+  | 'workflow'
+  | 'packet-tracer'
+  | 'office-docs'
+  | 'silicon-lab';
 
 export type OfficeTheme = 'dark' | 'light';
 
@@ -18,7 +18,20 @@ export type OfficeDisplayMode = '3d' | '2d';
 
 export type ExecutionMode = 'demo' | 'live';
 
-export type SidebarTab = 'control' | 'chat';
+export type ContextMode = 'compact' | 'full';
+
+export type SidebarTab = 'control' | 'agents';
+
+export interface AttachmentItem {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: 'image' | 'text' | 'pdf';
+  textContent?: string;
+  dataUrl?: string;
+  base64?: string;
+}
 
 export interface ChatMessage {
   id: string;
@@ -27,6 +40,8 @@ export interface ChatMessage {
   timestamp: string;
   model?: string;
   isLive?: boolean;
+  attachments?: AttachmentItem[];
+  imageDataUrl?: string;
 }
 
 export type ProviderGroup = 'gemini' | 'gpt_open' | 'ollama';
@@ -66,28 +81,40 @@ export interface QuotaLimits {
   geminiWeeklyReq: number;
   gptOpenFiveHourReq: number;
   gptOpenWeeklyReq: number;
+  maxFiveHourTokens: number;
+  autoStopOnLimit: boolean;
 }
 
 export type AIModel =
   | 'OpenRouter Free (Auto)'
   | 'Groq Free - GPT-OSS 120B'
   | 'Groq Free - GPT-OSS 20B'
+  | 'Cloudflare Workers AI - GLM-4.7-Flash (Free)'
+  | 'Cloudflare Workers AI - Gemma 4 26B (Free)'
+  | 'NVIDIA NIM Free - Llama 3.3 70B'
   | 'Gemini 3.5 Flash-Lite (Free)'
   | 'Gemini 4 Hydrogen (Free)'
   | 'Gemini 4 Argon'
   | 'Gemini 4 Neon'
   | 'Gemini 4 Carbon'
+  | 'Gemini Nano Banana 2.1 (Tạo Ảnh)'
+  | 'Gemini 3.1 Flash-Lite Image (Tạo Ảnh Nhanh)'
   | 'Local Ollama - Qwen2.5';
 
 export const AI_MODELS: AIModel[] = [
   'OpenRouter Free (Auto)',
   'Groq Free - GPT-OSS 120B',
   'Groq Free - GPT-OSS 20B',
+  'Cloudflare Workers AI - GLM-4.7-Flash (Free)',
+  'Cloudflare Workers AI - Gemma 4 26B (Free)',
+  'NVIDIA NIM Free - Llama 3.3 70B',
   'Gemini 3.5 Flash-Lite (Free)',
   'Gemini 4 Hydrogen (Free)',
   'Gemini 4 Argon',
   'Gemini 4 Neon',
   'Gemini 4 Carbon',
+  'Gemini Nano Banana 2.1 (Tạo Ảnh)',
+  'Gemini 3.1 Flash-Lite Image (Tạo Ảnh Nhanh)',
   'Local Ollama - Qwen2.5',
 ];
 
@@ -106,6 +133,7 @@ export interface AgentState {
   outputFile: string;
   lastArtifact: string | null;
   actionSummary: string;
+  locked?: boolean;
 }
 
 export interface GeneratedArtifact {
@@ -114,6 +142,8 @@ export interface GeneratedArtifact {
   agentName: string;
   model: string;
   content: string;
+  imageDataUrl?: string;
+  mimeType?: string;
   createdAt: string;
   isLive: boolean;
 }
@@ -126,6 +156,7 @@ export interface LogEntry {
   level: 'info' | 'start' | 'success' | 'artifact' | 'warn';
   message: string;
   artifact?: string;
+  logFilePath?: string;
 }
 
 export interface ProjectTemplate {
@@ -133,6 +164,27 @@ export interface ProjectTemplate {
   name: string;
   description: string;
   defaultPrompt: string;
+}
+
+export type TeamPresetId =
+  | 'netops-topology'
+  | 'it-report'
+  | 'pdq-deploy'
+  | 'web-studio'
+  | 'game-studio'
+  | 'media-studio'
+  | 'infra-auto';
+
+export interface CompletedProjectInfo {
+  projectTitle: string;
+  projectDir: string;
+  fullPath?: string;
+  mainFile: string;
+  mainUrl?: string;
+  isWebDemo: boolean;
+  savedFiles: string[];
+  completedAt: string;
+  prompt: string;
 }
 
 export interface WorkflowState {

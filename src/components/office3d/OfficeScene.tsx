@@ -111,8 +111,9 @@ export const OfficeScene: React.FC = () => {
   const setOfficeDisplayMode = useOfficeStore((s) => s.setOfficeDisplayMode);
 
   const isDark = officeTheme === 'dark';
-  const workingCount = agents.filter((a) => a.status === 'working').length;
-  const idleCount = agents.length - workingCount;
+  const atDeskCount = agents.filter((a) => a.zone === 'desk').length;
+  const inLoungeCount = agents.filter((a) => a.zone === 'lounge').length;
+  const inMeetingCount = agents.filter((a) => a.zone === 'meeting').length;
 
   return (
     <div
@@ -127,14 +128,22 @@ export const OfficeScene: React.FC = () => {
         <div className="pointer-events-none flex items-center gap-2.5 rounded-lg border border-[#B8D8D5] bg-white/92 px-3 py-1.5 text-xs text-[#0F2F2E] shadow-sm backdrop-blur-md">
           <span className="font-bold text-[#006B68]">BIDV 3D Isometric Office</span>
           <span className="h-3.5 w-px bg-[#CFE4E2]" />
-          <span className="flex items-center gap-1.5 font-medium">
-            <span className="h-2 w-2 rounded-full bg-amber-500" />
-            <span>{workingCount} Đang làm việc</span>
-          </span>
-          <span className="flex items-center gap-1.5 font-medium">
+          <span className="flex items-center gap-1.5 font-semibold text-[#005C59]">
             <span className="h-2 w-2 rounded-full bg-[#00A39B]" />
-            <span>{idleCount} Giải lao uống bia</span>
+            <span>
+              {atDeskCount}/{agents.length} Nô lệ cho tư bản
+            </span>
           </span>
+          <span className="flex items-center gap-1.5 font-semibold text-[#B45309]">
+            <span className="h-2 w-2 rounded-full bg-[#FFC62F] ring-1 ring-amber-400" />
+            <span>{inLoungeCount} Phòng nghỉ uống bia</span>
+          </span>
+          {inMeetingCount > 0 && (
+            <span className="flex items-center gap-1.5 font-medium text-teal-700">
+              <span className="h-2 w-2 rounded-full bg-[#00A39B]" />
+              <span>{inMeetingCount} Phòng họp</span>
+            </span>
+          )}
         </div>
 
         {/* 3D / 2D Switcher Pill */}
@@ -206,10 +215,12 @@ export const OfficeScene: React.FC = () => {
             showZoneLabels={showBadges}
           />
 
-          {agents.map((agent) => (
+          {agents.map((agent, index) => (
             <AgentCharacter
               key={agent.id}
               agent={agent}
+              agentIndex={index}
+              totalAgents={agents.length}
               isSelected={agent.id === selectedAgentId}
               showBadges={showBadges}
               onSelect={() => selectAgent(agent.id)}

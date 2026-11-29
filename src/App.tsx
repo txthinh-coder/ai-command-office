@@ -8,6 +8,9 @@ import { AgentChatTab } from './components/sidebar/AgentChatTab';
 import { ApiConfigModal } from './components/ApiConfigModal';
 import { ArtifactViewerModal } from './components/ArtifactViewerModal';
 import { SettingsUsageModal } from './components/SettingsUsageModal';
+import { PacketTracerTab } from './components/tools/PacketTracerTab';
+import { OfficeDocsTab } from './components/tools/OfficeDocsTab';
+import { SiliconLabWorkspace } from './components/silicon/SiliconLabWorkspace';
 import { ResizeHandle } from './components/ResizeHandle';
 import { useOfficeStore } from './store/useOfficeStore';
 
@@ -91,6 +94,24 @@ export const App: React.FC = () => {
           {viewMode === 'workflow' && (
             <div className="h-full w-full min-h-0">
               <WorkflowEditor />
+            </div>
+          )}
+
+          {viewMode === 'packet-tracer' && (
+            <div className="h-full w-full min-h-0">
+              <PacketTracerTab />
+            </div>
+          )}
+
+          {viewMode === 'office-docs' && (
+            <div className="h-full w-full min-h-0">
+              <OfficeDocsTab />
+            </div>
+          )}
+
+          {viewMode === 'silicon-lab' && (
+            <div className="h-full w-full min-h-0">
+              <SiliconLabWorkspace />
             </div>
           )}
         </section>

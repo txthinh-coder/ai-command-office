@@ -69,3 +69,19 @@
     stroke-dashoffset: 0;
   }
 }
+
+@keyframes task-load-slide {
+  0% {
+    width: 12%;
+  }
+  65% {
+    width: 92%;
+  }
+  100% {
+    width: 100%;
+  }
+}
+
+.animate-task-load {
+  animation: task-load-slide 2.4s ease-in-out infinite;
+}

@@ -1,29 +1,53 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
+  Clock,
   Cpu,
   Info,
   RotateCcw,
   Settings,
+  ShieldAlert,
+  ShieldCheck,
   Sliders,
   X,
 } from 'lucide-react';
-import { useOfficeStore } from '../store/useOfficeStore';
-import { ProviderGroup, UsageRecord } from '../types/office';
+import {
+  evaluateTokenBudget,
+  useOfficeStore,
+} from '../store/useOfficeStore';
+import { UsageRecord } from '../types/office';
 
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-function formatDurationMs(ms: number): string {
+function formatCountdownLive(ms: number): string {
   const safe = Math.max(0, ms);
-  const totalMinutes = Math.ceil(safe / 60000);
-  const days = Math.floor(totalMinutes / (60 * 24));
-  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
-  const mins = totalMinutes % 60;
-  if (days > 0) return `${days} ngày, ${hours} giờ`;
-  if (hours > 0) return `${hours} giờ, ${mins} phút`;
-  return `${Math.max(1, mins)} phút`;
+  if (safe <= 0) return 'Đã hồi phục 100%';
+  const totalSec = Math.floor(safe / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (days > 0) return `${days} ngày ${hours} giờ ${mins} phút`;
+  if (hours > 0) return `${hours} giờ ${mins} phút ${String(secs).padStart(2, '0')}s`;
+  if (mins > 0) return `${mins} phút ${String(secs).padStart(2, '0')}s`;
+  return `${secs} giây`;
+}
+
+function formatResetClock(targetTs: number | null): string {
+  if (!targetTs) return '';
+  const d = new Date(targetTs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const today = new Date();
+  const isSameDay =
+    d.getDate() === today.getDate() &&
+    d.getMonth() === today.getMonth() &&
+    d.getFullYear() === today.getFullYear();
+  if (isSameDay) return `lúc ${hhmm} hôm nay`;
+  return `lúc ${hhmm} ngày ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
 }
 
 function formatNumber(n: number): string {
@@ -32,8 +56,8 @@ function formatNumber(n: number): string {
 
 const CircularQuotaRing: React.FC<{ percent: number }> = ({ percent }) => {
   const clamped = Math.max(0, Math.min(100, Math.round(percent)));
-  const size = 34;
-  const stroke = 3.5;
+  const size = 36;
+  const stroke = 3.6;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const offset = c * (1 - clamped / 100);
@@ -43,7 +67,7 @@ const CircularQuotaRing: React.FC<{ percent: number }> = ({ percent }) => {
 
   return (
     <div className="flex items-center gap-2.5 shrink-0">
-      <span className="text-sm font-bold tabular-nums text-[#0F2F2E]">
+      <span className="text-sm font-extrabold tabular-nums text-[#0F2F2E]">
         {clamped}%
       </span>
       <svg width={size} height={size} className="-rotate-90">
@@ -71,15 +95,23 @@ const CircularQuotaRing: React.FC<{ percent: number }> = ({ percent }) => {
   );
 };
 
-function computeWindowStats(
+interface WindowStats {
+  usedReq: number;
+  usedTokens: number;
+  remainingPct: number;
+  refreshInMs: number;
+  resetAtTs: number | null;
+}
+
+function computeProviderWindowStats(
   records: UsageRecord[],
-  group: ProviderGroup,
+  predicate: (r: UsageRecord) => boolean,
   windowMs: number,
   limitReq: number,
   now: number
-) {
+): WindowStats {
   const inWindow = records.filter(
-    (r) => r.providerGroup === group && now - r.timestamp <= windowMs
+    (r) => predicate(r) && now - r.timestamp <= windowMs
   );
   const usedReq = inWindow.length;
   const usedTokens = inWindow.reduce((sum, r) => sum + r.totalTokens, 0);
@@ -89,16 +121,88 @@ function computeWindowStats(
       : 100;
   const oldestTs =
     inWindow.length > 0 ? Math.min(...inWindow.map((r) => r.timestamp)) : null;
-  const refreshInMs = oldestTs ? Math.max(0, oldestTs + windowMs - now) : 0;
+  const resetAtTs = oldestTs ? oldestTs + windowMs : null;
+  const refreshInMs = resetAtTs ? Math.max(0, resetAtTs - now) : 0;
 
-  return { usedReq, usedTokens, remainingPct, refreshInMs };
+  return { usedReq, usedTokens, remainingPct, refreshInMs, resetAtTs };
 }
+
+interface QuotaRowProps {
+  title: string;
+  usedReq: number;
+  limitReq: number;
+  usedTokens: number;
+  remainingPct: number;
+  refreshInMs: number;
+  resetAtTs: number | null;
+  periodLabel: string;
+}
+
+const QuotaRow: React.FC<QuotaRowProps> = ({
+  title,
+  usedReq,
+  limitReq,
+  usedTokens,
+  remainingPct,
+  refreshInMs,
+  resetAtTs,
+  periodLabel,
+}) => (
+  <div className="flex items-center justify-between gap-4 px-4 py-3">
+    <div className="min-w-0">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-xs font-bold text-[#0F2F2E]">{title}</span>
+        {usedReq > 0 && refreshInMs > 0 ? (
+          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 tabular-nums">
+            <Clock className="h-2.5 w-2.5 text-amber-600" />
+            <span>Hồi phục sau {formatCountdownLive(refreshInMs)}</span>
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+            <Clock className="h-2.5 w-2.5" />
+            <span>Đầy 100%</span>
+          </span>
+        )}
+      </div>
+
+      <div className="mt-1 text-[11px] text-slate-500">
+        {usedReq > 0 ? (
+          <>
+            Đã dùng{' '}
+            <b className="text-[#0F2F2E]">
+              {usedReq}/{limitReq} req
+            </b>{' '}
+            ({formatNumber(usedTokens)} tokens)
+            {resetAtTs ? (
+              <span className="text-[#006B68] font-medium">
+                {' '}
+                • Reset đầy {formatResetClock(resetAtTs)}
+              </span>
+            ) : null}
+          </>
+        ) : (
+          <>
+            Chưa sử dụng lượt nào trong {periodLabel} (ngưỡng {limitReq} req).
+          </>
+        )}
+      </div>
+    </div>
+    <CircularQuotaRing percent={remainingPct} />
+  </div>
+);
 
 export const SettingsUsageModal: React.FC = () => {
   const isOpen = useOfficeStore((s) => s.isSettingsModalOpen);
   const usageRecords = useOfficeStore((s) => s.usageRecords);
   const quotaLimits = useOfficeStore((s) => s.quotaLimits);
   const latestRateLimits = useOfficeStore((s) => s.latestProviderRateLimits);
+  const agents = useOfficeStore((s) => s.agents);
+  const geminiApiKey = useOfficeStore((s) => s.geminiApiKey);
+  const hasEnvGeminiKey = useOfficeStore((s) => s.hasEnvGeminiKey);
+  const openRouterApiKey = useOfficeStore((s) => s.openRouterApiKey);
+  const hasEnvOpenRouterKey = useOfficeStore((s) => s.hasEnvOpenRouterKey);
+  const groqApiKey = useOfficeStore((s) => s.groqApiKey);
+  const hasEnvGroqKey = useOfficeStore((s) => s.hasEnvGroqKey);
 
   const setSettingsModalOpen = useOfficeStore((s) => s.setSettingsModalOpen);
   const setQuotaLimits = useOfficeStore((s) => s.setQuotaLimits);
@@ -106,38 +210,102 @@ export const SettingsUsageModal: React.FC = () => {
 
   const [tab, setTab] = useState<'usage' | 'limits'>('usage');
   const [limitsDraft, setLimitsDraft] = useState(quotaLimits);
+  const [now, setNow] = useState(() => Date.now());
 
-  const now = Date.now();
+  // Live 1-second countdown ticker while modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [isOpen]);
+
+  const activeProviders = useMemo(() => {
+    const modelLabels = agents.map((a) => a.model.toLowerCase());
+    const hasGemini =
+      Boolean(geminiApiKey.trim()) ||
+      hasEnvGeminiKey ||
+      modelLabels.some((m) => m.includes('gemini')) ||
+      usageRecords.some((r) => r.provider === 'Google Gemini');
+    const hasOpenRouter =
+      Boolean(openRouterApiKey.trim()) ||
+      hasEnvOpenRouterKey ||
+      modelLabels.some((m) => m.includes('openrouter')) ||
+      usageRecords.some((r) => r.provider === 'OpenRouter Free');
+    const hasGroq =
+      Boolean(groqApiKey.trim()) ||
+      hasEnvGroqKey ||
+      modelLabels.some((m) => m.includes('groq')) ||
+      usageRecords.some((r) => r.provider === 'Groq Free');
+    const hasOllama =
+      modelLabels.some((m) => m.includes('ollama')) ||
+      usageRecords.some((r) => r.providerGroup === 'ollama');
+
+    return { hasGemini, hasOpenRouter, hasGroq, hasOllama };
+  }, [
+    agents,
+    geminiApiKey,
+    hasEnvGeminiKey,
+    openRouterApiKey,
+    hasEnvOpenRouterKey,
+    groqApiKey,
+    hasEnvGroqKey,
+    usageRecords,
+  ]);
 
   const stats = useMemo(() => {
-    const gemWeek = computeWindowStats(
+    const isGemini = (r: UsageRecord) =>
+      r.providerGroup === 'gemini' || r.provider === 'Google Gemini';
+    const isOpenRouter = (r: UsageRecord) =>
+      r.provider.toLowerCase().includes('openrouter');
+    const isGroq = (r: UsageRecord) =>
+      r.provider.toLowerCase().includes('groq');
+
+    const gemWeek = computeProviderWindowStats(
       usageRecords,
-      'gemini',
+      isGemini,
       SEVEN_DAYS_MS,
       quotaLimits.geminiWeeklyReq,
       now
     );
-    const gem5h = computeWindowStats(
+    const gem5h = computeProviderWindowStats(
       usageRecords,
-      'gemini',
+      isGemini,
       FIVE_HOURS_MS,
       quotaLimits.geminiFiveHourReq,
       now
     );
-    const gptWeek = computeWindowStats(
+
+    const openRouterWeek = computeProviderWindowStats(
       usageRecords,
-      'gpt_open',
+      isOpenRouter,
       SEVEN_DAYS_MS,
       quotaLimits.gptOpenWeeklyReq,
       now
     );
-    const gpt5h = computeWindowStats(
+    const openRouter5h = computeProviderWindowStats(
       usageRecords,
-      'gpt_open',
+      isOpenRouter,
       FIVE_HOURS_MS,
       quotaLimits.gptOpenFiveHourReq,
       now
     );
+
+    const groqWeek = computeProviderWindowStats(
+      usageRecords,
+      isGroq,
+      SEVEN_DAYS_MS,
+      quotaLimits.gptOpenWeeklyReq,
+      now
+    );
+    const groq5h = computeProviderWindowStats(
+      usageRecords,
+      isGroq,
+      FIVE_HOURS_MS,
+      quotaLimits.gptOpenFiveHourReq,
+      now
+    );
+
     const ollamaRecords = usageRecords.filter((r) => r.providerGroup === 'ollama');
     const ollamaTokens = ollamaRecords.reduce((s, r) => s + r.totalTokens, 0);
 
@@ -146,7 +314,7 @@ export const SettingsUsageModal: React.FC = () => {
     const totalOutputTokens = usageRecords.reduce((s, r) => s + r.outputTokens, 0);
     const totalTokens = usageRecords.reduce((s, r) => s + r.totalTokens, 0);
 
-    // Breakdown by model
+    // Breakdown by model with per-model 5h reset countdown
     const byModelMap = new Map<
       string,
       {
@@ -156,6 +324,7 @@ export const SettingsUsageModal: React.FC = () => {
         inputTokens: number;
         outputTokens: number;
         totalTokens: number;
+        oldest5hTs: number | null;
       }
     >();
     usageRecords.forEach((r) => {
@@ -167,19 +336,28 @@ export const SettingsUsageModal: React.FC = () => {
         inputTokens: 0,
         outputTokens: 0,
         totalTokens: 0,
+        oldest5hTs: null,
       };
       existing.requests += 1;
       existing.inputTokens += r.inputTokens;
       existing.outputTokens += r.outputTokens;
       existing.totalTokens += r.totalTokens;
+      if (now - r.timestamp <= FIVE_HOURS_MS) {
+        existing.oldest5hTs =
+          existing.oldest5hTs === null
+            ? r.timestamp
+            : Math.min(existing.oldest5hTs, r.timestamp);
+      }
       byModelMap.set(key, existing);
     });
 
     return {
       gemWeek,
       gem5h,
-      gptWeek,
-      gpt5h,
+      openRouterWeek,
+      openRouter5h,
+      groqWeek,
+      groq5h,
       ollamaRequests: ollamaRecords.length,
       ollamaTokens,
       totalRequests,
@@ -192,6 +370,11 @@ export const SettingsUsageModal: React.FC = () => {
     };
   }, [usageRecords, quotaLimits, now]);
 
+  const budget = useMemo(
+    () => evaluateTokenBudget(usageRecords, quotaLimits, now),
+    [usageRecords, quotaLimits, now]
+  );
+
   if (!isOpen) return null;
 
   const handleSaveLimits = (e: React.FormEvent) => {
@@ -201,6 +384,11 @@ export const SettingsUsageModal: React.FC = () => {
       geminiWeeklyReq: Math.max(1, Number(limitsDraft.geminiWeeklyReq) || 1000),
       gptOpenFiveHourReq: Math.max(1, Number(limitsDraft.gptOpenFiveHourReq) || 150),
       gptOpenWeeklyReq: Math.max(1, Number(limitsDraft.gptOpenWeeklyReq) || 1000),
+      maxFiveHourTokens: Math.max(
+        10_000,
+        Number(limitsDraft.maxFiveHourTokens) || 500_000
+      ),
+      autoStopOnLimit: Boolean(limitsDraft.autoStopOnLimit),
     });
     setTab('usage');
   };
@@ -219,7 +407,7 @@ export const SettingsUsageModal: React.FC = () => {
           <div className="flex items-center gap-2">
             <Settings className="h-4.5 w-4.5 text-[#FFC62F]" />
             <h2 className="text-sm font-bold">
-              Settings — Thống kê Request & Token (Hạn mức mô phỏng Antigravity)
+              Settings — Hạn mức Token &amp; Thời gian hồi phục (Live Countdown)
             </h2>
           </div>
           <button
@@ -244,7 +432,7 @@ export const SettingsUsageModal: React.FC = () => {
               }`}
             >
               <BarChart3 className="h-3.5 w-3.5" />
-              <span>Hạn mức & Token</span>
+              <span>Hạn mức &amp; Thời gian Reset</span>
             </button>
             <button
               type="button"
@@ -278,6 +466,66 @@ export const SettingsUsageModal: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-5 text-[#0F2F2E]">
           {tab === 'usage' ? (
             <div className="space-y-4">
+              {/* Token Safety Guard Banner (Yellow >=75%, Red >=90%, Hard-Stop 100%) */}
+              <div
+                className={`rounded-xl border-2 p-3 ${
+                  budget.level === 'blocked'
+                    ? 'border-rose-500 bg-rose-50 text-rose-900'
+                    : budget.level === 'critical'
+                    ? 'border-rose-400 bg-rose-50/80 text-rose-900'
+                    : budget.level === 'warn'
+                    ? 'border-amber-400 bg-amber-50 text-amber-900'
+                    : 'border-emerald-300 bg-emerald-50/70 text-[#004D4A]'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {budget.level === 'blocked' || budget.level === 'critical' ? (
+                      <ShieldAlert className="h-4.5 w-4.5 shrink-0 text-rose-600" />
+                    ) : budget.level === 'warn' ? (
+                      <AlertTriangle className="h-4.5 w-4.5 shrink-0 text-amber-600" />
+                    ) : (
+                      <ShieldCheck className="h-4.5 w-4.5 shrink-0 text-emerald-600" />
+                    )}
+                    <div>
+                      <div className="text-xs font-extrabold">
+                        {budget.level === 'blocked'
+                          ? '🛑 ĐÃ TỰ NGỪNG CLOUD API (100% Hạn mức) — Bảo vệ tài khoản ngân hàng!'
+                          : budget.level === 'critical'
+                          ? `🔴 WARNING ĐỎ (${budget.peakPct}% hạn mức 5h) — Sắp chạm trần Token/Request!`
+                          : budget.level === 'warn'
+                          ? `🟡 WARNING VÀNG (${budget.peakPct}% hạn mức 5h) — Cân nhắc chuyển Local Ollama (0đ)`
+                          : `🛡️ Token Safety Guard: AN TOÀN (${budget.peakPct}% hạn mức 5h)`}
+                      </div>
+                      <div className="text-[10.5px] opacity-85">
+                        Cloud 5h: <b>{formatNumber(budget.fiveHourCloudTokens)}</b> /{' '}
+                        <b>{formatNumber(budget.maxFiveHourTokens)}</b> tokens (
+                        {budget.tokenUsagePct}%) • Tự động khóa ở 100%:{' '}
+                        <b>{quotaLimits.autoStopOnLimit ? 'ĐANG BẬT' : 'ĐANG TẮT'}</b>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQuotaLimits({
+                        ...quotaLimits,
+                        autoStopOnLimit: !quotaLimits.autoStopOnLimit,
+                      })
+                    }
+                    className={`rounded-lg px-2.5 py-1 text-[10.5px] font-bold transition ${
+                      quotaLimits.autoStopOnLimit
+                        ? 'bg-[#006B68] text-white'
+                        : 'border border-slate-300 bg-white text-slate-600'
+                    }`}
+                  >
+                    {quotaLimits.autoStopOnLimit
+                      ? '🔒 Tự ngừng 100%: BẬT'
+                      : 'Tự ngừng 100%: TẮT'}
+                  </button>
+                </div>
+              </div>
+
               {/* Top 4 KPI Cards */}
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <div className="rounded-xl border border-[#D4E7E5] bg-[#F7FBFB] p-3">
@@ -314,138 +562,184 @@ export const SettingsUsageModal: React.FC = () => {
                 </div>
               </div>
 
-              {/* Group 1: Gemini Models (Antigravity Circular Ring Card) */}
-              <div>
-                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-[#0F2F2E]">
-                  <span>Gemini Models</span>
-                  <span
-                    className="text-slate-400"
-                    title="Theo dõi lượng request & token thực trả về từ Google Gemini API trong chu kỳ 5 giờ và 7 ngày"
-                  >
-                    <Info className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <div className="divide-y divide-[#DCEEEB] overflow-hidden rounded-xl border border-[#CCE3E1] bg-white">
-                  <div className="flex items-center justify-between gap-4 px-4 py-3">
-                    <div>
-                      <div className="text-xs font-bold text-[#0F2F2E]">
-                        Weekly Limit Remaining
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        {stats.gemWeek.usedReq > 0
-                          ? `Đã dùng ${stats.gemWeek.usedReq}/${quotaLimits.geminiWeeklyReq} req (${formatNumber(stats.gemWeek.usedTokens)} tokens) — làm mới đầy sau ${formatDurationMs(stats.gemWeek.refreshInMs)}.`
-                          : `Chưa dùng request nào trong tuần (ngưỡng ${quotaLimits.geminiWeeklyReq} req/tuần).`}
-                      </div>
+              {/* 1. Google Gemini Models */}
+              {activeProviders.hasGemini && (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F2F2E]">
+                      <span>Google Gemini Models</span>
+                      <span className="rounded-full bg-[#E6F4F3] px-2 py-0.2 text-[9.5px] font-bold text-[#006B68]">
+                        Đang sử dụng
+                      </span>
+                      <span
+                        className="text-slate-400"
+                        title="Theo dõi hạn mức chu kỳ 5 giờ và 7 ngày của Google Gemini API (Flash-Lite / Gemini 4 / Nano Banana)"
+                      >
+                        <Info className="h-3.5 w-3.5" />
+                      </span>
                     </div>
-                    <CircularQuotaRing percent={stats.gemWeek.remainingPct} />
                   </div>
-
-                  <div className="flex items-center justify-between gap-4 px-4 py-3">
-                    <div>
-                      <div className="text-xs font-bold text-[#0F2F2E]">
-                        Five Hour Limit Remaining
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        {stats.gem5h.usedReq > 0
-                          ? `Đã dùng ${stats.gem5h.usedReq}/${quotaLimits.geminiFiveHourReq} req (${formatNumber(stats.gem5h.usedTokens)} tokens) — làm mới sau ${formatDurationMs(stats.gem5h.refreshInMs)}.`
-                          : `Chưa dùng request nào trong 5 giờ qua (ngưỡng ${quotaLimits.geminiFiveHourReq} req/5h).`}
-                      </div>
-                    </div>
-                    <CircularQuotaRing percent={stats.gem5h.remainingPct} />
+                  <div className="divide-y divide-[#DCEEEB] overflow-hidden rounded-xl border border-[#CCE3E1] bg-white">
+                    <QuotaRow
+                      title="Weekly Limit Remaining (7 ngày)"
+                      usedReq={stats.gemWeek.usedReq}
+                      limitReq={quotaLimits.geminiWeeklyReq}
+                      usedTokens={stats.gemWeek.usedTokens}
+                      remainingPct={stats.gemWeek.remainingPct}
+                      refreshInMs={stats.gemWeek.refreshInMs}
+                      resetAtTs={stats.gemWeek.resetAtTs}
+                      periodLabel="7 ngày qua"
+                    />
+                    <QuotaRow
+                      title="Five Hour Limit Remaining (5 giờ)"
+                      usedReq={stats.gem5h.usedReq}
+                      limitReq={quotaLimits.geminiFiveHourReq}
+                      usedTokens={stats.gem5h.usedTokens}
+                      remainingPct={stats.gem5h.remainingPct}
+                      refreshInMs={stats.gem5h.refreshInMs}
+                      resetAtTs={stats.gem5h.resetAtTs}
+                      periodLabel="5 giờ qua"
+                    />
                   </div>
                 </div>
-              </div>
+              )}
 
-              {/* Group 2: GPT & OpenRouter Models (Groq GPT-OSS & OpenRouter Free) */}
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F2F2E]">
-                    <span>GPT &amp; OpenRouter Models (Groq / OpenRouter Free)</span>
-                    <span
-                      className="text-slate-400"
-                      title="Theo dõi lượng request & token của OpenRouter Free và Groq GPT-OSS 120B/20B"
-                    >
-                      <Info className="h-3.5 w-3.5" />
+              {/* 2. OpenRouter Free */}
+              {activeProviders.hasOpenRouter && (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F2F2E]">
+                      <span>OpenRouter Free (Auto Router)</span>
+                      <span className="rounded-full bg-[#E6F4F3] px-2 py-0.2 text-[9.5px] font-bold text-[#006B68]">
+                        Đang sử dụng
+                      </span>
+                    </div>
+                  </div>
+                  <div className="divide-y divide-[#DCEEEB] overflow-hidden rounded-xl border border-[#CCE3E1] bg-white">
+                    <QuotaRow
+                      title="Weekly Limit Remaining (7 ngày)"
+                      usedReq={stats.openRouterWeek.usedReq}
+                      limitReq={quotaLimits.gptOpenWeeklyReq}
+                      usedTokens={stats.openRouterWeek.usedTokens}
+                      remainingPct={stats.openRouterWeek.remainingPct}
+                      refreshInMs={stats.openRouterWeek.refreshInMs}
+                      resetAtTs={stats.openRouterWeek.resetAtTs}
+                      periodLabel="7 ngày qua"
+                    />
+                    <QuotaRow
+                      title="Five Hour Limit Remaining (5 giờ)"
+                      usedReq={stats.openRouter5h.usedReq}
+                      limitReq={quotaLimits.gptOpenFiveHourReq}
+                      usedTokens={stats.openRouter5h.usedTokens}
+                      remainingPct={stats.openRouter5h.remainingPct}
+                      refreshInMs={stats.openRouter5h.refreshInMs}
+                      resetAtTs={stats.openRouter5h.resetAtTs}
+                      periodLabel="5 giờ qua"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* 3. Groq Free */}
+              {activeProviders.hasGroq && (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#0F2F2E]">
+                      <span>Groq Free (Fast Inference API)</span>
+                      <span className="rounded-full bg-[#E6F4F3] px-2 py-0.2 text-[9.5px] font-bold text-[#006B68]">
+                        Đang sử dụng
+                      </span>
+                    </div>
+                    {latestRateLimits['Groq Free'] && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-[#B8D8D5] bg-[#E6F4F3] px-2 py-0.5 text-[10px] font-semibold text-[#005B58]">
+                        <Clock className="h-2.5 w-2.5" />
+                        <span>
+                          Groq Server: còn{' '}
+                          {formatNumber(
+                            latestRateLimits['Groq Free'].remainingRequests ?? 0
+                          )}
+                          /
+                          {formatNumber(
+                            latestRateLimits['Groq Free'].limitRequests ?? 0
+                          )}{' '}
+                          req
+                          {latestRateLimits['Groq Free'].resetTokens
+                            ? ` • Reset token: ${latestRateLimits['Groq Free'].resetTokens}`
+                            : latestRateLimits['Groq Free'].resetRequests
+                            ? ` • Reset req: ${latestRateLimits['Groq Free'].resetRequests}`
+                            : ''}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="divide-y divide-[#DCEEEB] overflow-hidden rounded-xl border border-[#CCE3E1] bg-white">
+                    <QuotaRow
+                      title="Weekly Limit Remaining (7 ngày)"
+                      usedReq={stats.groqWeek.usedReq}
+                      limitReq={quotaLimits.gptOpenWeeklyReq}
+                      usedTokens={stats.groqWeek.usedTokens}
+                      remainingPct={stats.groqWeek.remainingPct}
+                      refreshInMs={stats.groqWeek.refreshInMs}
+                      resetAtTs={stats.groqWeek.resetAtTs}
+                      periodLabel="7 ngày qua"
+                    />
+                    <QuotaRow
+                      title="Five Hour Limit Remaining (5 giờ)"
+                      usedReq={stats.groq5h.usedReq}
+                      limitReq={quotaLimits.gptOpenFiveHourReq}
+                      usedTokens={stats.groq5h.usedTokens}
+                      remainingPct={stats.groq5h.remainingPct}
+                      refreshInMs={stats.groq5h.refreshInMs}
+                      resetAtTs={stats.groq5h.resetAtTs}
+                      periodLabel="5 giờ qua"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* 4. Local Ollama */}
+              {activeProviders.hasOllama && (
+                <div>
+                  <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-[#0F2F2E]">
+                    <span>Local Ollama Models (Offline trên máy)</span>
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.2 text-[9.5px] font-bold text-emerald-800">
+                      Không giới hạn
                     </span>
                   </div>
-                  {latestRateLimits['Groq Free']?.remainingRequests !== undefined && (
-                    <span className="rounded-full border border-[#B8D8D5] bg-[#E6F4F3] px-2 py-0.5 text-[10px] font-semibold text-[#005B58]">
-                      Groq Server: còn{' '}
-                      {formatNumber(
-                        latestRateLimits['Groq Free'].remainingRequests ?? 0
-                      )}
-                      /
-                      {formatNumber(
-                        latestRateLimits['Groq Free'].limitRequests ?? 0
-                      )}{' '}
-                      req
-                    </span>
-                  )}
-                </div>
-
-                <div className="divide-y divide-[#DCEEEB] overflow-hidden rounded-xl border border-[#CCE3E1] bg-white">
-                  <div className="flex items-center justify-between gap-4 px-4 py-3">
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-[#CCE3E1] bg-white px-4 py-3">
                     <div>
-                      <div className="text-xs font-bold text-[#0F2F2E]">
-                        Weekly Limit Remaining
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-[#0F2F2E]">
+                          Unlimited Local Quota
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          <Clock className="h-2.5 w-2.5" />
+                          <span>Không cần chờ hồi phục</span>
+                        </span>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        {stats.gptWeek.usedReq > 0
-                          ? `Đã dùng ${stats.gptWeek.usedReq}/${quotaLimits.gptOpenWeeklyReq} req (${formatNumber(stats.gptWeek.usedTokens)} tokens) — làm mới đầy sau ${formatDurationMs(stats.gptWeek.refreshInMs)}.`
-                          : `Chưa dùng request nào trong tuần (ngưỡng ${quotaLimits.gptOpenWeeklyReq} req/tuần).`}
-                      </div>
-                    </div>
-                    <CircularQuotaRing percent={stats.gptWeek.remainingPct} />
-                  </div>
-
-                  <div className="flex items-center justify-between gap-4 px-4 py-3">
-                    <div>
-                      <div className="text-xs font-bold text-[#0F2F2E]">
-                        Five Hour Limit Remaining
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500">
-                        {stats.gpt5h.usedReq > 0
-                          ? `Đã dùng ${stats.gpt5h.usedReq}/${quotaLimits.gptOpenFiveHourReq} req (${formatNumber(stats.gpt5h.usedTokens)} tokens) — làm mới sau ${formatDurationMs(stats.gpt5h.refreshInMs)}.`
-                          : `Chưa dùng request nào trong 5 giờ qua (ngưỡng ${quotaLimits.gptOpenFiveHourReq} req/5h).`}
+                      <div className="mt-1 text-[11px] text-slate-500">
+                        Đã xử lý {formatNumber(stats.ollamaRequests)} requests (
+                        {formatNumber(stats.ollamaTokens)} tokens) hoàn toàn miễn phí trên máy.
                       </div>
                     </div>
-                    <CircularQuotaRing percent={stats.gpt5h.remainingPct} />
+                    <CircularQuotaRing percent={100} />
                   </div>
                 </div>
-              </div>
+              )}
 
-              {/* Group 3: Local Ollama */}
-              <div>
-                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-[#0F2F2E]">
-                  <span>Local Ollama Models (Offline trên máy)</span>
-                </div>
-                <div className="flex items-center justify-between gap-4 rounded-xl border border-[#CCE3E1] bg-white px-4 py-3">
-                  <div>
-                    <div className="text-xs font-bold text-[#0F2F2E]">
-                      Unlimited Local Quota
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">
-                      Đã xử lý {formatNumber(stats.ollamaRequests)} requests (
-                      {formatNumber(stats.ollamaTokens)} tokens) — không giới hạn hạn mức.
-                    </div>
-                  </div>
-                  <CircularQuotaRing percent={100} />
-                </div>
-              </div>
-
-              {/* Per-Model Breakdown Table */}
+              {/* Per-Model Breakdown Table with Reset Countdown */}
               <div>
                 <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-[#006B68]">
                   <Activity className="h-3.5 w-3.5" />
-                  <span>Chi tiết Token theo từng Model đã gọi</span>
+                  <span>Chi tiết Token &amp; Thời gian hồi phục từng Model</span>
                 </div>
 
                 {stats.byModel.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-[#BED9D6] bg-[#F7FBFB] p-4 text-center text-xs text-slate-500">
                     Chưa có lượt gọi AI thật nào được ghi nhận. Khi bạn bấm{' '}
                     <b>Test</b>, <b>Chat Nhân viên</b> hoặc{' '}
-                    <b>Giao Việc &amp; Chạy AI Thật</b>, số lượng request và token
-                    sẽ tự động cập nhật trực tiếp tại đây.
+                    <b>Giao Việc &amp; Chạy AI Thật</b>, số lượng request, token và
+                    đồng hồ hồi phục sẽ tự động cập nhật tại đây.
                   </div>
                 ) : (
                   <div className="overflow-hidden rounded-xl border border-[#CCE3E1] bg-white">
@@ -453,41 +747,60 @@ export const SettingsUsageModal: React.FC = () => {
                       <thead className="border-b border-[#DCEEEB] bg-[#F2F9F8] text-[10px] font-bold uppercase text-[#005B58]">
                         <tr>
                           <th className="px-3 py-2">Model</th>
-                          <th className="px-3 py-2 text-right">Requests</th>
-                          <th className="px-3 py-2 text-right">Input</th>
-                          <th className="px-3 py-2 text-right">Output</th>
-                          <th className="px-3 py-2 text-right">Tổng Token</th>
+                          <th className="px-2 py-2 text-right">Req</th>
+                          <th className="px-2 py-2 text-right">Tổng Token</th>
+                          <th className="px-3 py-2 text-right">Hồi phục (5h)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EAF4F3]">
-                        {stats.byModel.map((row) => (
-                          <tr
-                            key={`${row.provider}-${row.model}`}
-                            className="hover:bg-[#F7FBFB]"
-                          >
-                            <td className="px-3 py-2">
-                              <div className="flex items-center gap-1.5 font-mono font-semibold text-[#0F2F2E]">
-                                <Cpu className="h-3 w-3 text-[#006B68]" />
-                                <span>{row.model}</span>
-                              </div>
-                              <div className="text-[9.5px] text-slate-500">
-                                {row.provider}
-                              </div>
-                            </td>
-                            <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                              {formatNumber(row.requests)}
-                            </td>
-                            <td className="px-3 py-2 text-right text-slate-600 tabular-nums">
-                              {formatNumber(row.inputTokens)}
-                            </td>
-                            <td className="px-3 py-2 text-right text-slate-600 tabular-nums">
-                              {formatNumber(row.outputTokens)}
-                            </td>
-                            <td className="px-3 py-2 text-right font-bold text-[#006B68] tabular-nums">
-                              {formatNumber(row.totalTokens)}
-                            </td>
-                          </tr>
-                        ))}
+                        {stats.byModel.map((row) => {
+                          const isLocal = row.provider
+                            .toLowerCase()
+                            .includes('ollama');
+                          const resetMs =
+                            !isLocal && row.oldest5hTs
+                              ? Math.max(0, row.oldest5hTs + FIVE_HOURS_MS - now)
+                              : 0;
+                          return (
+                            <tr
+                              key={`${row.provider}-${row.model}`}
+                              className="hover:bg-[#F7FBFB]"
+                            >
+                              <td className="px-3 py-2">
+                                <div className="flex items-center gap-1.5 font-mono font-semibold text-[#0F2F2E]">
+                                  <Cpu className="h-3 w-3 text-[#006B68]" />
+                                  <span>{row.model}</span>
+                                </div>
+                                <div className="text-[9.5px] text-slate-500">
+                                  {row.provider} • In {formatNumber(row.inputTokens)} / Out{' '}
+                                  {formatNumber(row.outputTokens)}
+                                </div>
+                              </td>
+                              <td className="px-2 py-2 text-right font-semibold tabular-nums">
+                                {formatNumber(row.requests)}
+                              </td>
+                              <td className="px-2 py-2 text-right font-bold text-[#006B68] tabular-nums">
+                                {formatNumber(row.totalTokens)}
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums">
+                                {isLocal ? (
+                                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                    Không giới hạn
+                                  </span>
+                                ) : resetMs > 0 ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                    <Clock className="h-2.5 w-2.5" />
+                                    {formatCountdownLive(resetMs)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-semibold text-emerald-700">
+                                    Đã hồi phục
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -498,13 +811,14 @@ export const SettingsUsageModal: React.FC = () => {
             <form onSubmit={handleSaveLimits} className="space-y-4">
               <p className="text-xs text-slate-600">
                 Tùy chỉnh ngưỡng tối đa để vòng tròn phần trăm <b>5 giờ</b> và{' '}
-                <b>7 ngày (Tuần)</b> phản ánh đúng gói API Free/Paid bạn đang dùng:
+                <b>7 ngày (Tuần)</b> cùng đồng hồ hồi phục phản ánh đúng gói API bạn
+                đang dùng:
               </p>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="rounded-xl border border-[#D4E7E5] bg-[#F7FBFB] p-3.5 space-y-2.5">
                   <div className="text-xs font-bold text-[#006B68]">
-                    Gemini Models
+                    Google Gemini Models
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-slate-600">
@@ -544,7 +858,7 @@ export const SettingsUsageModal: React.FC = () => {
 
                 <div className="rounded-xl border border-[#D4E7E5] bg-[#F7FBFB] p-3.5 space-y-2.5">
                   <div className="text-xs font-bold text-[#006B68]">
-                    GPT &amp; OpenRouter Models
+                    OpenRouter Free &amp; Groq Free
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-slate-600">
@@ -580,6 +894,47 @@ export const SettingsUsageModal: React.FC = () => {
                       className="w-full rounded-lg border border-[#BED9D6] bg-white px-3 py-1.5 text-xs font-mono outline-none focus:border-[#006B68]"
                     />
                   </div>
+                </div>
+              </div>
+
+              {/* Token Hard-Stop Guard Settings */}
+              <div className="rounded-xl border-2 border-amber-300 bg-amber-50/60 p-3.5 space-y-2.5">
+                <div className="text-xs font-extrabold text-amber-900">
+                  🛡️ Bảo vệ Ngân sách Token (Warning Vàng 75% / Đỏ 90% / Tự ngắt 100%)
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 items-center">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                      Giới hạn Max Cloud Token (mỗi 5 giờ)
+                    </label>
+                    <input
+                      type="number"
+                      min={10000}
+                      step={10000}
+                      value={limitsDraft.maxFiveHourTokens}
+                      onChange={(e) =>
+                        setLimitsDraft((d) => ({
+                          ...d,
+                          maxFiveHourTokens: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-mono outline-none focus:border-[#006B68]"
+                    />
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-amber-200 bg-white p-2.5 text-xs font-bold text-[#0F2F2E]">
+                    <input
+                      type="checkbox"
+                      checked={limitsDraft.autoStopOnLimit}
+                      onChange={(e) =>
+                        setLimitsDraft((d) => ({
+                          ...d,
+                          autoStopOnLimit: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 accent-[#006B68]"
+                    />
+                    <span>Tự động NGỪNG mọi lệnh gọi Cloud API khi chạm 100%</span>
+                  </label>
                 </div>
               </div>
 

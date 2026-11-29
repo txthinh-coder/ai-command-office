@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { AgentState, OfficeTheme } from '../../types/office';
-import { CUBICLE_PLACEMENTS, CubiclePlacement } from './officeLayout';
+import { buildCubiclePlacements, CubiclePlacement } from './officeLayout';
 
 interface OfficeEnvironmentProps {
   theme: OfficeTheme;
@@ -119,6 +119,52 @@ function drawBidvScreenBlossom(
   ctx.restore();
 }
 
+let cachedBidvFeatureWallTexture: THREE.CanvasTexture | null = null;
+function getBidvFeatureWallTexture(): THREE.CanvasTexture {
+  if (cachedBidvFeatureWallTexture) return cachedBidvFeatureWallTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 360;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Deep reflective BIDV Emerald Glass Feature Wall (like Photos 2 & 4!)
+    const grad = ctx.createLinearGradient(0, 0, 1024, 360);
+    grad.addColorStop(0, '#003C3A');
+    grad.addColorStop(0.5, '#005A57');
+    grad.addColorStop(1, '#003937');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1024, 360);
+
+    // Subtle world-map/tech dot shimmer
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    for (let gx = 40; gx < 990; gx += 26) {
+      for (let gy = 30; gy < 330; gy += 24) {
+        ctx.beginPath();
+        ctx.arc(gx, gy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Crisp White Glowing BIDV Wordmark
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 136px Inter, Segoe UI, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('BIDV', 260, 152);
+
+    // Golden 5-petal BIDV Apricot Blossom
+    drawBidvScreenBlossom(ctx, 682, 128, 56, '#005A57');
+
+    // Slogan underneath (exact from photo 4!)
+    ctx.fillStyle = '#E0F5F3';
+    ctx.font = '600 28px Inter, Segoe UI, sans-serif';
+    ctx.fillText('Vững bước Tiên phong - Đồng hành Phát triển', 235, 258);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  cachedBidvFeatureWallTexture = tex;
+  return tex;
+}
+
 let cachedBidvWallTexture: THREE.CanvasTexture | null = null;
 function getBidvScreenTexture(): THREE.CanvasTexture {
   if (cachedBidvWallTexture) return cachedBidvWallTexture;
@@ -169,22 +215,29 @@ const CubicleUnit: React.FC<{
   placement: CubiclePlacement;
   agent: AgentState | undefined;
   palette: Palette;
-  isDark: boolean;
-}> = ({ placement, agent, palette, isDark }) => {
+  isDark?: boolean;
+}> = ({ placement, agent, palette }) => {
   const lampRef = useRef<THREE.Mesh>(null);
   const ringRef = useRef<THREE.Mesh>(null);
+  const progressBarRef = useRef<THREE.Mesh>(null);
+  const line1Ref = useRef<THREE.Mesh>(null);
+  const line2Ref = useRef<THREE.Mesh>(null);
+  const line3Ref = useRef<THREE.Mesh>(null);
   const monitorTex = useMemo(() => getBidvMonitorTexture(), []);
   const isAtDesk = agent?.zone === 'desk';
   const isWorking = agent?.status === 'working';
+  const phase = (agent?.stepOrder ?? 1) * 0.9;
 
   useFrame(({ clock }) => {
-    const t = clock.getElapsedTime();
+    const t = clock.getElapsedTime() + phase;
     if (lampRef.current) {
       const mat = lampRef.current.material as THREE.MeshStandardMaterial;
       if (isWorking) {
         mat.emissiveIntensity = 1.6 + Math.sin(t * 7) * 0.55;
+      } else if (isAtDesk) {
+        mat.emissiveIntensity = 0.65 + Math.sin(t * 3) * 0.15;
       } else {
-        mat.emissiveIntensity = 0.25;
+        mat.emissiveIntensity = 0.15;
       }
     }
     if (ringRef.current) {
@@ -194,21 +247,32 @@ const CubicleUnit: React.FC<{
         ringRef.current.scale.set(s, s, 1);
       }
     }
+    // Fun animated virtual task-loading bars on the monitor screen when robot sits at desk!
+    if (isAtDesk && progressBarRef.current) {
+      const speed = isWorking ? 0.55 : 0.28;
+      const pct = 0.12 + ((t * speed) % 0.88);
+      progressBarRef.current.scale.x = pct;
+      progressBarRef.current.position.x = -0.44 + 0.44 * pct;
+    }
+    if (isAtDesk && line1Ref.current && line2Ref.current && line3Ref.current) {
+      const spd = isWorking ? 4.5 : 2.1;
+      line1Ref.current.scale.x = 0.35 + (Math.sin(t * spd) * 0.5 + 0.5) * 0.65;
+      line2Ref.current.scale.x = 0.25 + (Math.cos(t * spd * 1.2) * 0.5 + 0.5) * 0.72;
+      line3Ref.current.scale.x = 0.3 + (Math.sin(t * spd * 0.85 + 1.4) * 0.5 + 0.5) * 0.68;
+    }
   });
 
   const [x, , z] = placement.deskPos;
 
   return (
-    <group position={[x, 0, z]}>
+    <group position={[x, 0, z]} scale={placement.scale}>
       {/* Cubicle Floor Pad */}
       <mesh position={[0, 0.015, 0.28]} receiveShadow>
         <boxGeometry args={[3.25, 0.02, 2.9]} />
         <meshStandardMaterial
           color={
             isWorking
-              ? isDark
-                ? '#13423F'
-                : '#D4EFEA'
+              ? '#D4EFEA'
               : palette.workZonePad
           }
           roughness={0.85}
@@ -226,7 +290,7 @@ const CubicleUnit: React.FC<{
         <meshStandardMaterial
           color={palette.partitionGlass}
           transparent
-          opacity={isDark ? 0.28 : 0.35}
+          opacity={0.32}
           roughness={0.2}
         />
       </mesh>
@@ -246,7 +310,7 @@ const CubicleUnit: React.FC<{
         <meshStandardMaterial color={palette.partition} roughness={0.7} />
       </mesh>
 
-      {/* Desk Top (Crisp White in Light Mode) */}
+      {/* Desk Top */}
       <mesh position={[0, 0.76, -0.18]} castShadow receiveShadow>
         <boxGeometry args={[2.55, 0.08, 1.05]} />
         <meshStandardMaterial color={palette.deskTop} roughness={0.45} />
@@ -264,7 +328,7 @@ const CubicleUnit: React.FC<{
         </mesh>
       ))}
 
-      {/* Monitor Stand */}
+      {/* Monitor Stand & Wide Monitor */}
       <mesh position={[0, 0.85, -0.45]}>
         <boxGeometry args={[0.38, 0.04, 0.26]} />
         <meshStandardMaterial color="#1e293b" roughness={0.4} />
@@ -273,12 +337,10 @@ const CubicleUnit: React.FC<{
         <boxGeometry args={[0.08, 0.28, 0.06]} />
         <meshStandardMaterial color="#334155" roughness={0.4} />
       </mesh>
-      {/* Wide Monitor Frame */}
       <mesh position={[0, 1.24, -0.45]} castShadow>
         <boxGeometry args={[1.18, 0.6, 0.06]} />
         <meshStandardMaterial color="#182226" roughness={0.35} />
       </mesh>
-      {/* Monitor Screen: lights up with BIDV metallic wallpaper when robot is at desk, OFF (pure black) when robot leaves */}
       <mesh position={[0, 1.24, -0.415]}>
         <planeGeometry args={[1.08, 0.5]} />
         {isAtDesk ? (
@@ -300,6 +362,32 @@ const CubicleUnit: React.FC<{
         )}
       </mesh>
 
+      {/* Animated Virtual Task Loading HUD Overlay on Active Monitor */}
+      {isAtDesk && (
+        <group position={[0, 1.24, -0.408]}>
+          <mesh ref={line1Ref} position={[-0.22, 0.15, 0]}>
+            <planeGeometry args={[0.42, 0.028]} />
+            <meshBasicMaterial color={isWorking ? '#FFC62F' : '#5EEAD4'} transparent opacity={0.9} />
+          </mesh>
+          <mesh ref={line2Ref} position={[-0.25, 0.095, 0]}>
+            <planeGeometry args={[0.36, 0.024]} />
+            <meshBasicMaterial color="#99F6E4" transparent opacity={0.8} />
+          </mesh>
+          <mesh ref={line3Ref} position={[-0.2, 0.045, 0]}>
+            <planeGeometry args={[0.44, 0.024]} />
+            <meshBasicMaterial color="#2DD4BF" transparent opacity={0.78} />
+          </mesh>
+          <mesh position={[0, -0.175, 0]}>
+            <planeGeometry args={[0.88, 0.046]} />
+            <meshBasicMaterial color="#042F2E" transparent opacity={0.82} />
+          </mesh>
+          <mesh ref={progressBarRef} position={[-0.44, -0.175, 0.002]}>
+            <planeGeometry args={[0.88, 0.036]} />
+            <meshBasicMaterial color={isWorking ? '#FFC62F' : '#2DD4BF'} />
+          </mesh>
+        </group>
+      )}
+
       {/* Keyboard & Mouse */}
       <mesh position={[0, 0.815, 0.02]}>
         <boxGeometry args={[0.68, 0.025, 0.22]} />
@@ -310,7 +398,7 @@ const CubicleUnit: React.FC<{
         <meshStandardMaterial color="#374151" roughness={0.4} />
       </mesh>
 
-      {/* Desk Status Lamp (right corner) */}
+      {/* Desk Status Lamp */}
       <group position={[0.96, 0.8, -0.35]}>
         <mesh position={[0, 0.03, 0]}>
           <cylinderGeometry args={[0.12, 0.14, 0.06, 12]} />
@@ -345,7 +433,7 @@ const CubicleUnit: React.FC<{
         </mesh>
       </group>
 
-      {/* Office Swivel Chair (BIDV Emerald upholstery) */}
+      {/* Office Swivel Chair */}
       <group position={[0, 0, 0.92]}>
         <mesh position={[0, 0.08, 0]}>
           <cylinderGeometry args={[0.32, 0.36, 0.06, 8]} />
@@ -363,7 +451,6 @@ const CubicleUnit: React.FC<{
           <boxGeometry args={[0.62, 0.68, 0.1]} />
           <meshStandardMaterial color={palette.chairColor} roughness={0.7} />
         </mesh>
-        {/* BIDV Gold Trim Stripe */}
         <mesh position={[0, 0.96, 0.22]}>
           <boxGeometry args={[0.5, 0.065, 0.03]} />
           <meshStandardMaterial color="#FFC62F" roughness={0.45} />
@@ -469,26 +556,37 @@ function getBeerSignTexture(): THREE.CanvasTexture {
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (ctx) {
+    // Clean white background with subtle warm ivory gradient
     const grad = ctx.createLinearGradient(0, 0, 512, 128);
-    grad.addColorStop(0, '#004F4C');
-    grad.addColorStop(1, '#006B68');
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(1, '#FFFDF2');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 128);
 
-    // Warm golden border
-    ctx.strokeStyle = '#FFC62F';
+    ctx.save();
+    // Golden border frame
+    ctx.strokeStyle = '#F59E0B';
     ctx.lineWidth = 6;
     ctx.strokeRect(8, 8, 496, 112);
 
-    ctx.fillStyle = '#FFC62F';
-    ctx.font = 'bold 34px Inter, Segoe UI, sans-serif';
+    ctx.strokeStyle = '#FDE047';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(16, 16, 480, 96);
+
+    // Bold golden yellow title on white background
+    ctx.fillStyle = '#D97706';
+    ctx.shadowColor = 'rgba(250, 204, 21, 0.55)';
+    ctx.shadowBlur = 6;
+    ctx.font = 'bold 31px Inter, Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('🍺 BIA TƯƠI GIẢI LAO 🍺', 256, 48);
+    ctx.fillText('🍺 PHÒNG NGHỈ UỐNG BIA 🍺', 256, 49);
 
-    ctx.fillStyle = '#E6F4F3';
-    ctx.font = '600 18px Inter, Segoe UI, sans-serif';
-    ctx.fillText('BIDV CHILL PUB • NẠP NĂNG LƯỢNG AI', 256, 90);
+    ctx.fillStyle = '#CA8A04';
+    ctx.shadowBlur = 0;
+    ctx.font = '700 17px Inter, Segoe UI, sans-serif';
+    ctx.fillText('BIDV GOLDEN PUB • NẠP NĂNG LƯỢNG AI', 256, 91);
+    ctx.restore();
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -550,7 +648,15 @@ export const OfficeEnvironment: React.FC<OfficeEnvironmentProps> = ({
   const isDark = theme === 'dark';
   const palette = isDark ? DARK_PALETTE : LIGHT_PALETTE;
   const bidvScreenTex = useMemo(() => getBidvScreenTexture(), []);
+  const bidvFeatureWallTex = useMemo(() => getBidvFeatureWallTexture(), []);
   const beerSignTex = useMemo(() => getBeerSignTexture(), []);
+  const cubiclePlacements = useMemo(
+    () => buildCubiclePlacements(agents.map((a) => a.id)),
+    [agents]
+  );
+  const atDeskCount = agents.filter((a) => a.zone === 'desk').length;
+  const inLoungeCount = agents.filter((a) => a.zone === 'lounge').length;
+  const inMeetingCount = agents.filter((a) => a.zone === 'meeting').length;
 
   return (
     <group>
@@ -600,8 +706,20 @@ export const OfficeEnvironment: React.FC<OfficeEnvironmentProps> = ({
         />
       </mesh>
 
-      {/* ================= ZONE 1: 6 CUBICLES ================= */}
-      {CUBICLE_PLACEMENTS.map((placement) => (
+      {/* ================= ZONE 1: CLEAN ISOMETRIC CUBICLES + BIDV FEATURE WALL ================= */}
+      {/* Clean BIDV Emerald Glass Feature Wall on Back Wall (subtle upgrade, zero visual clutter!) */}
+      <group position={[-3.7, 1.38, -6.78]}>
+        <mesh>
+          <boxGeometry args={[7.2, 1.9, 0.1]} />
+          <meshStandardMaterial color="#003E3C" roughness={0.3} />
+        </mesh>
+        <mesh position={[0, 0, 0.06]}>
+          <planeGeometry args={[6.9, 1.72]} />
+          <meshBasicMaterial map={bidvFeatureWallTex} />
+        </mesh>
+      </group>
+
+      {cubiclePlacements.map((placement) => (
         <CubicleUnit
           key={placement.agentId}
           placement={placement}
@@ -611,21 +729,31 @@ export const OfficeEnvironment: React.FC<OfficeEnvironmentProps> = ({
         />
       ))}
 
-      {/* ================= ZONE 2: PHÒNG UỐNG BIA GIẢI LAO (BEER LOUNGE) ================= */}
+      {/* ================= ZONE 2: PHÒNG NGHỈ UỐNG BIA (CLEAN NEON ACCENT) ================= */}
       <group>
+        {/* Keep clean warm wood/cream lounge floor harmonizing with white BIDV office */}
         <mesh position={[7.2, 0.018, -2.95]} receiveShadow>
           <boxGeometry args={[6.9, 0.03, 7.2]} />
           <meshStandardMaterial color={palette.loungeFloor} roughness={0.8} />
         </mesh>
+        {/* Warm Gold Accent Floor Line matching BIDV Golden Pub */}
+        <mesh position={[7.2, 0.036, 0.65]}>
+          <boxGeometry args={[6.9, 0.012, 0.045]} />
+          <meshStandardMaterial
+            color="#FFC62F"
+            emissive="#F59E0B"
+            emissiveIntensity={0.45}
+          />
+        </mesh>
 
-        {/* Glowing "BIA TƯƠI GIẢI LAO" Back Wall Sign */}
+        {/* Glowing "PHÒNG NGHỈ UỐNG BIA" Back Wall Sign (White & Gold) */}
         <group position={[7.0, 1.88, -6.78]}>
           <mesh>
-            <boxGeometry args={[3.4, 0.88, 0.08]} />
-            <meshStandardMaterial color="#004A47" roughness={0.4} />
+            <boxGeometry args={[3.5, 0.9, 0.08]} />
+            <meshStandardMaterial color="#D97706" roughness={0.35} />
           </mesh>
           <mesh position={[0, 0, 0.05]}>
-            <planeGeometry args={[3.26, 0.78]} />
+            <planeGeometry args={[3.36, 0.78]} />
             <meshBasicMaterial map={beerSignTex} />
           </mesh>
         </group>
@@ -640,13 +768,13 @@ export const OfficeEnvironment: React.FC<OfficeEnvironmentProps> = ({
             <boxGeometry args={[4.38, 0.1, 1.16]} />
             <meshStandardMaterial color={palette.barWood} roughness={0.42} />
           </mesh>
-          {/* Warm Amber Pub LED Strip Under Bar Lip */}
+          {/* Warm Gold LED Strip Under Bar Lip */}
           <mesh position={[0, 0.95, 0.5]}>
-            <boxGeometry args={[4.05, 0.055, 0.025]} />
+            <boxGeometry args={[4.08, 0.055, 0.025]} />
             <meshStandardMaterial
               color="#FFC62F"
               emissive="#F59E0B"
-              emissiveIntensity={isDark ? 1.35 : 0.65}
+              emissiveIntensity={0.85}
             />
           </mesh>
 
@@ -859,18 +987,23 @@ export const OfficeEnvironment: React.FC<OfficeEnvironmentProps> = ({
       {showZoneLabels && (
         <>
           <Html position={[-3.2, 0.08, 6.25]} center zIndexRange={[5, 0]}>
-            <div className="pointer-events-none select-none rounded-full border border-[#006B68]/35 bg-white/90 px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#005C59] shadow-sm backdrop-blur-sm whitespace-nowrap">
-              Khu Bàn Làm Việc (6 Cubicles)
+            <div className="pointer-events-none select-none rounded-full border border-[#006B68]/40 bg-white/95 px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#005C59] shadow-sm backdrop-blur-sm whitespace-nowrap">
+              Nô Lệ Cho Tư Bản ({atDeskCount}/{agents.length})
             </div>
           </Html>
           <Html position={[7.6, 0.08, -6.75]} center zIndexRange={[5, 0]}>
-            <div className="pointer-events-none select-none rounded-full border border-amber-400/70 bg-white/95 px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 shadow-sm backdrop-blur-sm whitespace-nowrap">
-              🍺 Phòng Uống Bia Giải Lao
+            <div
+              className="pointer-events-none select-none rounded-full border-2 border-[#FFC62F] bg-white/95 px-3 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#D97706] shadow-sm backdrop-blur-sm whitespace-nowrap"
+              style={{
+                boxShadow: '0 2px 10px rgba(245,158,11,0.28)',
+              }}
+            >
+              🍺 Phòng Nghỉ Uống Bia ({inLoungeCount})
             </div>
           </Html>
           <Html position={[9.4, 0.08, 6.25]} center zIndexRange={[5, 0]}>
             <div className="pointer-events-none select-none rounded-full border border-[#006B68]/35 bg-white/90 px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#005C59] shadow-sm backdrop-blur-sm whitespace-nowrap">
-              Phòng Họp (Meeting)
+              Phòng Họp ({inMeetingCount})
             </div>
           </Html>
         </>

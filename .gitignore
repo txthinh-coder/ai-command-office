@@ -3,5 +3,8 @@ dist
 .env
 .env.local
 .env.key
+bidv_ai_api_keys.*
 logs/*.log
+logs/**/*.log
+projects/
 *.tsbuildinfo

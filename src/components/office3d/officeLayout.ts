@@ -10,72 +10,87 @@ export interface CubiclePlacement {
   label: string;
   deskPos: [number, number, number];
   seatSpot: SpotTransform;
+  scale: number;
 }
 
-export const CUBICLE_PLACEMENTS: CubiclePlacement[] = [
-  {
-    agentId: 'arch-lead',
-    label: '01',
-    deskPos: [-7.0, 0, -2.7],
-    seatSpot: { position: [-7.0, 0, -1.78], rotationY: Math.PI },
-  },
-  {
-    agentId: 'netops-lead',
-    label: '02',
-    deskPos: [-3.2, 0, -2.7],
-    seatSpot: { position: [-3.2, 0, -1.78], rotationY: Math.PI },
-  },
-  {
-    agentId: 'ansible-dev',
-    label: '03',
-    deskPos: [0.6, 0, -2.7],
-    seatSpot: { position: [0.6, 0, -1.78], rotationY: Math.PI },
-  },
-  {
-    agentId: 'sec-auditor',
-    label: '04',
-    deskPos: [-7.0, 0, 2.5],
-    seatSpot: { position: [-7.0, 0, 3.42], rotationY: Math.PI },
-  },
-  {
-    agentId: 'verifier-qa',
-    label: '05',
-    deskPos: [-3.2, 0, 2.5],
-    seatSpot: { position: [-3.2, 0, 3.42], rotationY: Math.PI },
-  },
-  {
-    agentId: 'log-hunter',
-    label: '06',
-    deskPos: [0.6, 0, 2.5],
-    seatSpot: { position: [0.6, 0, 3.42], rotationY: Math.PI },
-  },
+const LOUNGE_SLOTS: SpotTransform[] = [
+  { position: [4.75, 0, -2.35], rotationY: Math.PI * 0.45 },
+  { position: [6.85, 0, -2.15], rotationY: -Math.PI * 0.45 },
+  { position: [7.35, 0, -0.35], rotationY: Math.PI * 0.35 },
+  { position: [9.55, 0, -0.55], rotationY: -Math.PI * 0.5 },
+  { position: [5.45, 0, -4.45], rotationY: Math.PI },
+  { position: [9.25, 0, -3.25], rotationY: -Math.PI * 0.5 },
+  { position: [6.85, 0, -4.45], rotationY: Math.PI },
+  { position: [8.25, 0, -4.45], rotationY: Math.PI },
+  { position: [4.85, 0, -0.55], rotationY: Math.PI * 0.3 },
+  { position: [6.0, 0, -0.85], rotationY: -Math.PI * 0.25 },
+  { position: [8.6, 0, -2.35], rotationY: Math.PI * 0.7 },
+  { position: [5.75, 0, -3.35], rotationY: Math.PI * 0.85 },
 ];
 
-export const LOUNGE_SPOTS: Record<AgentId, SpotTransform> = {
-  'arch-lead': { position: [4.75, 0, -2.35], rotationY: Math.PI * 0.45 },
-  'netops-lead': { position: [6.85, 0, -2.15], rotationY: -Math.PI * 0.45 },
-  'ansible-dev': { position: [7.35, 0, -0.35], rotationY: Math.PI * 0.35 },
-  'sec-auditor': { position: [9.55, 0, -0.55], rotationY: -Math.PI * 0.5 },
-  'verifier-qa': { position: [5.45, 0, -4.45], rotationY: Math.PI },
-  'log-hunter': { position: [9.25, 0, -3.25], rotationY: -Math.PI * 0.5 },
-};
+const MEETING_SLOTS: SpotTransform[] = [
+  { position: [5.55, 0, 2.75], rotationY: 0 },
+  { position: [7.0, 0, 2.75], rotationY: 0 },
+  { position: [8.45, 0, 2.75], rotationY: 0 },
+  { position: [5.55, 0, 5.15], rotationY: Math.PI },
+  { position: [7.0, 0, 5.15], rotationY: Math.PI },
+  { position: [8.45, 0, 5.15], rotationY: Math.PI },
+  { position: [4.55, 0, 3.55], rotationY: Math.PI / 2 },
+  { position: [4.55, 0, 4.4], rotationY: Math.PI / 2 },
+  { position: [9.45, 0, 3.55], rotationY: -Math.PI / 2 },
+  { position: [9.45, 0, 4.4], rotationY: -Math.PI / 2 },
+  { position: [6.25, 0, 5.95], rotationY: Math.PI },
+  { position: [7.75, 0, 5.95], rotationY: Math.PI },
+];
 
-export const MEETING_SPOTS: Record<AgentId, SpotTransform> = {
-  'arch-lead': { position: [5.55, 0, 2.75], rotationY: 0 },
-  'netops-lead': { position: [7.0, 0, 2.75], rotationY: 0 },
-  'ansible-dev': { position: [8.45, 0, 2.75], rotationY: 0 },
-  'sec-auditor': { position: [5.55, 0, 5.15], rotationY: Math.PI },
-  'verifier-qa': { position: [7.0, 0, 5.15], rotationY: Math.PI },
-  'log-hunter': { position: [8.45, 0, 5.15], rotationY: Math.PI },
-};
+export function buildCubiclePlacements(
+  agentIds: AgentId[]
+): CubiclePlacement[] {
+  const count = Math.max(1, agentIds.length);
+  const cols = count <= 6 ? 3 : count <= 9 ? 3 : 4;
+  const rows = Math.ceil(count / cols);
 
-export function getAgentTargetSpot(agentId: AgentId, zone: ZoneType): SpotTransform {
+  const xMin = cols === 4 ? -8.4 : -7.0;
+  const xMax = cols === 4 ? 1.1 : 0.6;
+  const zMin = rows <= 2 ? -2.7 : -4.2;
+  const zMax = rows <= 2 ? 2.5 : 4.2;
+  const scale = cols === 4 ? 0.82 : rows >= 3 ? 0.88 : 1.0;
+
+  return agentIds.map((agentId, index) => {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const x = xMin + (col / (cols - 1)) * (xMax - xMin);
+    const z =
+      rows === 1 ? -0.1 : zMin + (row / (rows - 1)) * (zMax - zMin);
+
+    return {
+      agentId,
+      label: String(index + 1).padStart(2, '0'),
+      deskPos: [x, 0, z],
+      seatSpot: {
+        position: [x, 0, z + 0.92 * scale],
+        rotationY: Math.PI,
+      },
+      scale,
+    };
+  });
+}
+
+export function getAgentTargetSpot(
+  agentIndex: number,
+  totalAgents: number,
+  zone: ZoneType
+): SpotTransform {
+  const safeIndex = Math.max(0, agentIndex);
   if (zone === 'desk') {
-    const cub = CUBICLE_PLACEMENTS.find((c) => c.agentId === agentId);
-    if (cub) return cub.seatSpot;
+    const dummyIds = Array.from({ length: Math.max(1, totalAgents) }, (_, i) =>
+      String(i)
+    );
+    const placements = buildCubiclePlacements(dummyIds);
+    return placements[safeIndex]?.seatSpot ?? placements[0].seatSpot;
   }
   if (zone === 'meeting') {
-    return MEETING_SPOTS[agentId];
+    return MEETING_SLOTS[safeIndex % MEETING_SLOTS.length];
   }
-  return LOUNGE_SPOTS[agentId];
+  return LOUNGE_SLOTS[safeIndex % LOUNGE_SLOTS.length];
 }

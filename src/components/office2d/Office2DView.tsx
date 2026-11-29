@@ -1,71 +1,73 @@
 import React from 'react';
 import { Beer, Box, Eye, EyeOff, Grid2X2, Users } from 'lucide-react';
 import { useOfficeStore } from '../../store/useOfficeStore';
-import { AgentId, ZoneType } from '../../types/office';
+import { ZoneType } from '../../types/office';
 
 interface Spot2D {
   leftPct: number;
   topPct: number;
 }
 
-const DESK_SPOTS_2D: Record<AgentId, Spot2D> = {
-  'arch-lead': { leftPct: 12, topPct: 31 },
-  'netops-lead': { leftPct: 31, topPct: 31 },
-  'ansible-dev': { leftPct: 50, topPct: 31 },
-  'sec-auditor': { leftPct: 12, topPct: 73 },
-  'verifier-qa': { leftPct: 31, topPct: 73 },
-  'log-hunter': { leftPct: 50, topPct: 73 },
-};
-
-const LOUNGE_SPOTS_2D: Record<AgentId, Spot2D> = {
-  'arch-lead': { leftPct: 68, topPct: 28 },
-  'netops-lead': { leftPct: 79, topPct: 28 },
-  'ansible-dev': { leftPct: 90, topPct: 28 },
-  'sec-auditor': { leftPct: 69, topPct: 44 },
-  'verifier-qa': { leftPct: 80, topPct: 44 },
-  'log-hunter': { leftPct: 90, topPct: 44 },
-};
-
-const MEETING_SPOTS_2D: Record<AgentId, Spot2D> = {
-  'arch-lead': { leftPct: 70, topPct: 69 },
-  'netops-lead': { leftPct: 80, topPct: 69 },
-  'ansible-dev': { leftPct: 90, topPct: 69 },
-  'sec-auditor': { leftPct: 70, topPct: 86 },
-  'verifier-qa': { leftPct: 80, topPct: 86 },
-  'log-hunter': { leftPct: 90, topPct: 86 },
-};
-
-function getSpot2D(agentId: AgentId, zone: ZoneType): Spot2D {
-  if (zone === 'desk') return DESK_SPOTS_2D[agentId];
-  if (zone === 'meeting') return MEETING_SPOTS_2D[agentId];
-  return LOUNGE_SPOTS_2D[agentId];
-}
-
-const CUBICLE_ORDER: AgentId[] = [
-  'arch-lead',
-  'netops-lead',
-  'ansible-dev',
-  'sec-auditor',
-  'verifier-qa',
-  'log-hunter',
+const LOUNGE_SPOTS_2D: Spot2D[] = [
+  { leftPct: 68, topPct: 28 },
+  { leftPct: 79, topPct: 28 },
+  { leftPct: 90, topPct: 28 },
+  { leftPct: 69, topPct: 44 },
+  { leftPct: 80, topPct: 44 },
+  { leftPct: 90, topPct: 44 },
+  { leftPct: 73, topPct: 36 },
+  { leftPct: 85, topPct: 36 },
+  { leftPct: 66, topPct: 39 },
+  { leftPct: 93, topPct: 39 },
+  { leftPct: 74, topPct: 24 },
+  { leftPct: 85, topPct: 24 },
 ];
 
-/**
- * Cute 2D vector avatar matching the BIDV Smart Banking AI Robot mascot
- */
+const MEETING_SPOTS_2D: Spot2D[] = [
+  { leftPct: 70, topPct: 69 },
+  { leftPct: 80, topPct: 69 },
+  { leftPct: 90, topPct: 69 },
+  { leftPct: 70, topPct: 86 },
+  { leftPct: 80, topPct: 86 },
+  { leftPct: 90, topPct: 86 },
+  { leftPct: 64, topPct: 77 },
+  { leftPct: 95, topPct: 77 },
+  { leftPct: 75, topPct: 77 },
+  { leftPct: 85, topPct: 77 },
+  { leftPct: 75, topPct: 91 },
+  { leftPct: 85, topPct: 91 },
+];
+
+function getSpot2D(index: number, total: number, zone: ZoneType): Spot2D {
+  if (zone === 'desk') {
+    const cols = total <= 6 ? 3 : total <= 9 ? 3 : 4;
+    const rows = Math.max(1, Math.ceil(total / cols));
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const cellW = 58 / cols;
+    const cellH = 84 / rows;
+    return {
+      leftPct: 2 + cellW * (col + 0.5),
+      topPct: 14 + cellH * (row + 0.72),
+    };
+  }
+  if (zone === 'meeting') {
+    return MEETING_SPOTS_2D[index % MEETING_SPOTS_2D.length];
+  }
+  return LOUNGE_SPOTS_2D[index % LOUNGE_SPOTS_2D.length];
+}
+
 const BidvRobotAvatar2D: React.FC<{
   isWorking: boolean;
   isChilling: boolean;
 }> = ({ isWorking, isChilling }) => (
   <div className="relative flex items-center justify-center">
-    <svg viewBox="0 0 56 56" className="h-11 w-11 drop-shadow-md">
-      {/* Side yellow/teal ear pods */}
+    <svg viewBox="0 0 56 56" className="h-10 w-10 drop-shadow-md">
       <rect x="3" y="19" width="7" height="14" rx="3.5" fill="#FFC62F" />
       <rect x="46" y="19" width="7" height="14" rx="3.5" fill="#FFC62F" />
       <rect x="4" y="21" width="4" height="10" rx="2" fill="#009E97" />
       <rect x="48" y="21" width="4" height="10" rx="2" fill="#009E97" />
 
-      {/* Glossy white rounded helmet */}
       <ellipse
         cx="28"
         cy="24"
@@ -75,12 +77,7 @@ const BidvRobotAvatar2D: React.FC<{
         stroke="#006B68"
         strokeWidth="1.8"
       />
-      {/* Golden forehead crown */}
-      <path
-        d="M 16 14 Q 28 7 40 14 Q 28 19 16 14 Z"
-        fill="#FFC62F"
-      />
-      {/* Dark emerald face visor */}
+      <path d="M 16 14 Q 28 7 40 14 Q 28 19 16 14 Z" fill="#FFC62F" />
       <rect
         x="13"
         y="17"
@@ -91,7 +88,6 @@ const BidvRobotAvatar2D: React.FC<{
         stroke={isWorking ? '#FFC62F' : '#2DD4BF'}
         strokeWidth="1.6"
       />
-      {/* Glowing cyan-white eyes */}
       <ellipse
         cx="22"
         cy="25"
@@ -106,7 +102,6 @@ const BidvRobotAvatar2D: React.FC<{
         ry="4.3"
         fill={isWorking ? '#FFE082' : '#B5FFFF'}
       />
-      {/* Happy smile */}
       <path
         d="M 24.5 30.2 Q 28 33.4 31.5 30.2"
         fill="none"
@@ -114,7 +109,6 @@ const BidvRobotAvatar2D: React.FC<{
         strokeWidth="2"
         strokeLinecap="round"
       />
-      {/* White torso + BIDV emerald tie */}
       <rect
         x="18"
         y="40"
@@ -129,7 +123,6 @@ const BidvRobotAvatar2D: React.FC<{
       <circle cx="28" cy="48" r="1.9" fill="#FFC62F" />
     </svg>
 
-    {/* Mini foamy beer mug icon when chilling in Beer Lounge */}
     {isChilling && (
       <span
         className="absolute -right-1.5 bottom-0 text-sm drop-shadow"
@@ -154,8 +147,9 @@ export const Office2DView: React.FC = () => {
   const setOfficeDisplayMode = useOfficeStore((s) => s.setOfficeDisplayMode);
 
   const isDark = officeTheme === 'dark';
-  const workingCount = agents.filter((a) => a.status === 'working').length;
-  const idleCount = agents.length - workingCount;
+  const atDeskCount = agents.filter((a) => a.zone === 'desk').length;
+  const inLoungeCount = agents.filter((a) => a.zone === 'lounge').length;
+  const inMeetingCount = agents.filter((a) => a.zone === 'meeting').length;
 
   return (
     <div
@@ -170,17 +164,24 @@ export const Office2DView: React.FC = () => {
         <div className="flex items-center gap-2.5 rounded-lg border border-[#B8D8D5] bg-white/95 px-3 py-1.5 text-xs text-[#0F2F2E] shadow-sm backdrop-blur-md">
           <span className="font-bold text-[#006B68]">BIDV 2D Office Floorplan</span>
           <span className="h-3.5 w-px bg-[#CFE4E2]" />
-          <span className="flex items-center gap-1.5 font-medium">
-            <span className="h-2 w-2 rounded-full bg-amber-500" />
-            <span>{workingCount} Đang làm việc</span>
-          </span>
-          <span className="flex items-center gap-1.5 font-medium">
+          <span className="flex items-center gap-1.5 font-semibold text-[#005C59]">
             <span className="h-2 w-2 rounded-full bg-[#00A39B]" />
-            <span>{idleCount} Giải lao uống bia</span>
+            <span>
+              {atDeskCount}/{agents.length} Nô lệ cho tư bản
+            </span>
           </span>
+          <span className="flex items-center gap-1.5 font-semibold text-[#B45309]">
+            <span className="h-2 w-2 rounded-full bg-[#FFC62F] ring-1 ring-amber-400" />
+            <span>{inLoungeCount} Phòng nghỉ uống bia</span>
+          </span>
+          {inMeetingCount > 0 && (
+            <span className="flex items-center gap-1.5 font-medium text-teal-700">
+              <span className="h-2 w-2 rounded-full bg-[#00A39B]" />
+              <span>{inMeetingCount} Phòng họp</span>
+            </span>
+          )}
         </div>
 
-        {/* 3D / 2D Switcher Pill */}
         <div className="flex items-center rounded-lg border border-[#B8D8D5] bg-white/95 p-0.5 text-[11px] shadow-sm">
           <button
             type="button"
@@ -203,7 +204,7 @@ export const Office2DView: React.FC = () => {
 
       {/* Main 2D Architectural Floorplan Container */}
       <div
-        className={`relative mx-auto flex h-full w-full max-w-[1040px] flex-1 overflow-hidden rounded-2xl border-2 shadow-inner ${
+        className={`relative mx-auto flex h-full w-full max-w-[1080px] flex-1 overflow-hidden rounded-2xl border-2 shadow-inner ${
           isDark
             ? 'border-[#1B4946] bg-[#0D2524]'
             : 'border-[#B8D8D5] bg-white'
@@ -215,27 +216,30 @@ export const Office2DView: React.FC = () => {
           backgroundSize: '20px 20px',
         }}
       >
-        {/* LEFT 60%: KHU BÀN LÀM VIỆC (6 CUBICLES) */}
+        {/* LEFT 60%: CLEAN DYNAMIC CUBICLES + BIDV WALL HEADER */}
         <div className="flex h-full w-[60%] flex-col border-r-2 border-dashed border-[#006B68]/45 p-3">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="rounded-full border border-[#B8D8D5] bg-[#E6F4F3] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#005B58]">
-              Khu Bàn Làm Việc (6 Cubicles)
+          <div className="mb-2 flex items-center justify-between rounded-lg bg-gradient-to-r from-[#004A47] via-[#006B68] to-[#005B58] px-3 py-1 text-white shadow-xs">
+            <span className="text-[10px] font-bold uppercase tracking-wider">
+              BIDV ✿ Nô Lệ Cho Tư Bản ({atDeskCount}/{agents.length})
             </span>
-            <span className="text-[10px] text-slate-400">
-              Màn hình sáng BIDV khi Robot ngồi vào bàn
+            <span className="text-[9.5px] text-amber-200">
+              Cập nhật trực tiếp khi Robot ra vào bàn
             </span>
           </div>
 
-          <div className="grid flex-1 grid-cols-3 grid-rows-2 gap-2.5">
-            {CUBICLE_ORDER.map((agentId, idx) => {
-              const agent = agents.find((a) => a.id === agentId);
-              const isAtDesk = agent?.zone === 'desk';
-              const isWorking = agent?.status === 'working';
+          <div
+            className={`grid flex-1 ${
+              agents.length > 9 ? 'grid-cols-4' : 'grid-cols-3'
+            } gap-2`}
+          >
+            {agents.map((agent, idx) => {
+              const isAtDesk = agent.zone === 'desk';
+              const isWorking = agent.status === 'working';
               return (
                 <div
-                  key={agentId}
-                  onClick={() => selectAgent(agentId)}
-                  className={`relative flex cursor-pointer flex-col items-center justify-between rounded-xl border-2 p-2 transition-all ${
+                  key={agent.id}
+                  onClick={() => selectAgent(agent.id)}
+                  className={`relative flex cursor-pointer flex-col items-center justify-between rounded-xl border-2 p-1.5 transition-all ${
                     isWorking
                       ? 'border-amber-400 bg-amber-50/50 shadow-md'
                       : isAtDesk
@@ -245,44 +249,55 @@ export const Office2DView: React.FC = () => {
                       : 'border-[#D5E7E5] bg-[#F7FBFB]'
                   }`}
                 >
-                  {/* Cubicle Header + Status LED Lamp */}
-                  <div className="flex w-full items-center justify-between text-[10px]">
-                    <span className="font-bold text-[#006B68]">
-                      0{idx + 1} • {agent?.name}
+                  <div className="flex w-full items-center justify-between text-[9.5px]">
+                    <span className="truncate font-bold text-[#006B68]">
+                      {String(idx + 1).padStart(2, '0')} • {agent.name}
                     </span>
                     <span
-                      className={`h-2.5 w-2.5 rounded-full ${
+                      className={`h-2 w-2 shrink-0 rounded-full ${
                         isWorking
                           ? 'animate-ping bg-amber-500'
                           : isAtDesk
                           ? 'bg-[#00A39B] shadow-[0_0_6px_#00A39B]'
                           : 'bg-slate-400/50'
                       }`}
-                      title={
-                        isWorking
-                          ? 'Đèn bàn: Đang xử lý'
-                          : isAtDesk
-                          ? 'Đèn bàn: Đang bật'
-                          : 'Đèn bàn: Tắt'
-                      }
                     />
                   </div>
 
-                  {/* Desk + Monitor Screen (BIDV Wallpaper when Robot is at desk, Pure Black when away) */}
                   <div className="my-1 flex w-full flex-col items-center">
                     <div
-                      className={`relative h-14 w-full max-w-[116px] overflow-hidden rounded-md border-2 transition-all duration-300 ${
+                      className={`relative h-14 w-full max-w-[122px] overflow-hidden rounded-md border-2 transition-all duration-300 ${
                         isAtDesk
                           ? 'border-[#006B68] shadow-[0_0_12px_rgba(0,138,133,0.45)]'
                           : 'border-slate-700 bg-[#05070A]'
                       }`}
                     >
                       {isAtDesk ? (
-                        <img
-                          src="/bidv-screen.jpg"
-                          alt="BIDV Screen Active"
-                          className="h-full w-full object-cover"
-                        />
+                        <>
+                          <img
+                            src="/bidv-screen.jpg"
+                            alt="BIDV Screen Active"
+                            className="h-full w-full object-cover"
+                          />
+                          <div className="absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-[#031F1E]/85 via-[#031F1E]/25 to-transparent p-1">
+                            <div className="flex items-center justify-between">
+                              <span className="rounded bg-[#004D4A]/85 px-1 py-0.2 font-mono text-[7px] font-bold text-[#5EEAD4]">
+                                {isWorking ? 'RUNNING...' : 'TASK SYNC'}
+                              </span>
+                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#FFC62F]" />
+                            </div>
+                            <div className="space-y-0.5">
+                              <div className="h-1 w-2/3 animate-pulse rounded-full bg-[#5EEAD4]/85" />
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#042F2E]/90">
+                                <div
+                                  className={`animate-task-load h-full rounded-full ${
+                                    isWorking ? 'bg-[#FFC62F]' : 'bg-[#2DD4BF]'
+                                  }`}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </>
                       ) : (
                         <div className="flex h-full w-full items-center justify-center bg-[#05070A]">
                           <span className="text-[8px] font-mono tracking-widest text-slate-700">
@@ -291,57 +306,50 @@ export const Office2DView: React.FC = () => {
                         </div>
                       )}
                     </div>
-                    {/* Monitor Stand & Keyboard Bar */}
                     <div className="h-1 w-5 bg-slate-500" />
-                    <div className="mt-0.5 h-1.5 w-14 rounded-sm bg-slate-400/60" />
+                    <div className="mt-0.5 h-1.5 w-12 rounded-sm bg-slate-400/60" />
                   </div>
-
-                  {/* Empty Seat Indicator */}
-                  <div className="h-6 w-full" />
+                  <div className="h-5 w-full" />
                 </div>
               );
             })}
           </div>
         </div>
 
-        {/* RIGHT 40%: BEER LOUNGE (TOP) + MEETING ROOM (BOTTOM) */}
+        {/* RIGHT 40%: CLEAN BEER LOUNGE WITH NEON ACCENT (TOP) + MEETING ROOM (BOTTOM) */}
         <div className="flex h-full w-[40%] flex-col">
-          {/* TOP 54%: PHÒNG UỐNG BIA GIẢI LAO */}
           <div
-            className={`relative flex h-[54%] flex-col justify-between border-b-2 border-dashed border-[#006B68]/40 p-3 ${
-              isDark ? 'bg-[#211A14]/70' : 'bg-[#F8EFE2]/80'
+            className={`relative flex h-[54%] flex-col justify-between border-b-2 border-[#FFC62F]/70 p-3 ${
+              isDark ? 'bg-[#1D1B14]/80' : 'bg-[#F8EFE2]/85'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="rounded-full border border-amber-400/80 bg-white/95 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 shadow-sm">
-                🍺 Phòng Uống Bia Giải Lao
+              <span className="rounded-full border-2 border-[#FFC62F] bg-white px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#D97706] shadow-xs">
+                🍺 Phòng Nghỉ Uống Bia ({inLoungeCount})
               </span>
-              <span className="rounded bg-[#006B68] px-1.5 py-0.5 text-[9px] font-bold text-[#FFC62F]">
-                BIDV CHILL PUB
+              <span className="rounded border border-[#FFC62F] bg-white px-1.5 py-0.5 text-[9px] font-bold text-[#D97706]">
+                GOLDEN PUB
               </span>
             </div>
 
-            {/* Draft Beer Bar Counter + Barrels + Fridge Illustration */}
-            <div className="mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-gradient-to-r from-[#8B5A2B] via-[#A66E38] to-[#8B5A2B] px-3 py-1.5 text-[10px] font-bold text-amber-100 shadow-sm">
+            <div className="mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-[#FFC62F]/70 bg-gradient-to-r from-[#8B5A2B] via-[#A66E38] to-[#8B5A2B] px-3 py-1.5 text-[10px] font-bold text-amber-100 shadow-sm">
               <span>🛢️ Thùng Bia</span>
-              <span className="rounded-full bg-[#004D4A] px-2 py-0.5 text-[#FFC62F]">
+              <span className="rounded-full border border-[#FFC62F]/70 bg-white px-2 py-0.5 text-[#D97706]">
                 🍺 Quầy Rót Bia 3 Vòi 🍺
               </span>
               <span>🧊 Tủ Bia</span>
             </div>
 
-            {/* Pub Tables Area */}
             <div className="mt-2 flex flex-1 items-center justify-around">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-amber-400/70 bg-white/90 text-base shadow-sm">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#FFC62F]/80 bg-white/95 text-base shadow-sm">
                 🍺
               </div>
-              <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-amber-400/70 bg-white/90 text-base shadow-sm">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#FFC62F]/80 bg-white/95 text-base shadow-sm">
                 🍻
               </div>
             </div>
           </div>
 
-          {/* BOTTOM 46%: PHÒNG HỌP (MEETING) */}
           <div
             className={`relative flex flex-1 flex-col justify-between p-3 ${
               isDark ? 'bg-[#0C2A29]/80' : 'bg-[#E5F4F2]/85'
@@ -349,14 +357,13 @@ export const Office2DView: React.FC = () => {
           >
             <div className="flex items-center justify-between">
               <span className="rounded-full border border-[#B8D8D5] bg-white/95 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#005B58] shadow-sm">
-                Phòng Họp (Meeting)
+                Phòng Họp ({inMeetingCount})
               </span>
               <span className="rounded bg-white px-2 py-0.5 text-[9.5px] font-bold text-[#006B68] border border-[#CBE2DF]">
                 BIDV Board
               </span>
             </div>
 
-            {/* Conference Table */}
             <div className="my-auto flex items-center justify-center">
               <div className="flex h-16 w-[78%] items-center justify-center rounded-2xl border-2 border-[#006B68]/50 bg-white/95 shadow-sm">
                 <div className="h-1.5 w-2/3 rounded-full bg-[#006B68]/80" />
@@ -365,9 +372,9 @@ export const Office2DView: React.FC = () => {
           </div>
         </div>
 
-        {/* ========= 6 SMOOTHLY ANIMATED 2D BIDV AI ROBOTS OVERLAY ========= */}
-        {agents.map((agent) => {
-          const spot = getSpot2D(agent.id, agent.zone);
+        {/* DYNAMIC 2D BIDV AI ROBOTS OVERLAY */}
+        {agents.map((agent, index) => {
+          const spot = getSpot2D(index, agents.length, agent.zone);
           const isSelected = agent.id === selectedAgentId;
           const isWorking = agent.status === 'working';
           const isChilling = !isWorking && agent.zone === 'lounge';
@@ -386,7 +393,6 @@ export const Office2DView: React.FC = () => {
               }`}
               title={`${agent.name} — ${agent.role}`}
             >
-              {/* Floating Nameplate */}
               {showBadges && (
                 <div
                   className={`mb-0.5 flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold shadow-sm whitespace-nowrap ${
@@ -410,7 +416,6 @@ export const Office2DView: React.FC = () => {
                 </div>
               )}
 
-              {/* BIDV AI Robot 2D Avatar */}
               <div
                 className={`rounded-full p-0.5 transition ${
                   isWorking
@@ -436,7 +441,6 @@ export const Office2DView: React.FC = () => {
           type="button"
           onClick={() => setOfficeDisplayMode('3d')}
           className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0F2F2E] transition hover:bg-[#E6F4F3] hover:text-[#006B68]"
-          title="Chuyển sang mô hình 3D Isometric"
         >
           <Box className="h-3.5 w-3.5 text-[#006B68]" />
           <span>Chuyển sang 3D</span>

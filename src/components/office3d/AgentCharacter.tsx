@@ -7,6 +7,8 @@ import { getAgentTargetSpot } from './officeLayout';
 
 interface AgentCharacterProps {
   agent: AgentState;
+  agentIndex: number;
+  totalAgents: number;
   isSelected: boolean;
   showBadges: boolean;
   onSelect: () => void;
@@ -113,12 +115,14 @@ const EYE_CYAN = '#B5FFFF';
 
 export const AgentCharacter: React.FC<AgentCharacterProps> = ({
   agent,
+  agentIndex,
+  totalAgents,
   isSelected,
   showBadges,
   onSelect,
 }) => {
   const initialSpot = useMemo(
-    () => getAgentTargetSpot(agent.id, agent.zone),
+    () => getAgentTargetSpot(agentIndex, totalAgents, agent.zone),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
@@ -144,7 +148,7 @@ export const AgentCharacter: React.FC<AgentCharacterProps> = ({
     const delta = Math.min(rawDelta, 0.05);
     const t = clock.getElapsedTime() + phaseOffset;
 
-    const targetSpot = getAgentTargetSpot(agent.id, agent.zone);
+    const targetSpot = getAgentTargetSpot(agentIndex, totalAgents, agent.zone);
     const tx = targetSpot.position[0];
     const tz = targetSpot.position[2];
 
