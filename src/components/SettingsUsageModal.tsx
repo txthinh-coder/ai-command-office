@@ -17,10 +17,51 @@ import {
   evaluateTokenBudget,
   useOfficeStore,
 } from '../store/useOfficeStore';
-import { UsageRecord } from '../types/office';
+import { AI_MODELS, UsageRecord } from '../types/office';
 
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+function inferModelMeta(modelName: string): {
+  provider: string;
+  quotaLabel: string;
+} {
+  const lower = modelName.toLowerCase();
+  if (lower.includes('ollama') || lower.includes('qwen')) {
+    return { provider: 'Local Ollama', quotaLabel: 'Không giới hạn (Offline)' };
+  }
+  if (lower.includes('omni')) {
+    return {
+      provider: 'Google Gemini',
+      quotaLabel: 'Free: 0 req/ngày • Paid OK',
+    };
+  }
+  if (lower.includes('banana') || lower.includes('image')) {
+    return {
+      provider: 'Google Gemini',
+      quotaLabel: 'Free: ~50 ảnh/ngày • Paid OK',
+    };
+  }
+  if (lower.includes('gemini-3.5') || lower.includes('3.5 flash-lite') || lower.includes('hydrogen')) {
+    return { provider: 'Google Gemini', quotaLabel: 'Free: 15 RPM / 1.000 RPD' };
+  }
+  if (lower.includes('gemini')) {
+    return { provider: 'Google Gemini', quotaLabel: 'Free: 5-15 RPM / ~250K TPM' };
+  }
+  if (lower.includes('groq') || lower.includes('gpt-oss')) {
+    return { provider: 'Groq Free', quotaLabel: 'Free: 30 RPM / 14.4K RPD' };
+  }
+  if (lower.includes('openrouter')) {
+    return { provider: 'OpenRouter Free', quotaLabel: 'Free: 20 RPM / 50-200 RPD' };
+  }
+  if (lower.includes('nvidia') || lower.includes('nemotron') || lower.includes('llama 3.3')) {
+    return { provider: 'NVIDIA NIM Free', quotaLabel: 'Free: 40 RPM / Không giới hạn token' };
+  }
+  if (lower.includes('cloudflare') || lower.includes('glm-4.7') || lower.includes('gemma 4')) {
+    return { provider: 'Cloudflare Workers AI', quotaLabel: 'Free: 10.000 Neurons/ngày' };
+  }
+  return { provider: 'AI Provider', quotaLabel: 'Theo gói API cấu hình' };
+}
 
 function formatCountdownLive(ms: number): string {
   const safe = Math.max(0, ms);
@@ -315,11 +356,13 @@ export const SettingsUsageModal: React.FC = () => {
     const totalTokens = usageRecords.reduce((s, r) => s + r.totalTokens, 0);
 
     // Breakdown by model with per-model 5h reset countdown
+    // Auto-synced with AI_MODELS so newly added models appear immediately
     const byModelMap = new Map<
       string,
       {
         model: string;
         provider: string;
+        quotaLabel: string;
         requests: number;
         inputTokens: number;
         outputTokens: number;
@@ -327,11 +370,31 @@ export const SettingsUsageModal: React.FC = () => {
         oldest5hTs: number | null;
       }
     >();
+
+    // 1. Seed all registered models from AI_MODELS
+    AI_MODELS.forEach((modelName) => {
+      const meta = inferModelMeta(modelName);
+      const key = `${meta.provider}::${modelName}`;
+      byModelMap.set(key, {
+        model: modelName,
+        provider: meta.provider,
+        quotaLabel: meta.quotaLabel,
+        requests: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        oldest5hTs: null,
+      });
+    });
+
+    // 2. Merge actual usage records
     usageRecords.forEach((r) => {
       const key = `${r.provider}::${r.model}`;
+      const meta = inferModelMeta(r.model);
       const existing = byModelMap.get(key) ?? {
         model: r.model,
         provider: r.provider,
+        quotaLabel: meta.quotaLabel,
         requests: 0,
         inputTokens: 0,
         outputTokens: 0,
@@ -729,82 +792,88 @@ export const SettingsUsageModal: React.FC = () => {
 
               {/* Per-Model Breakdown Table with Reset Countdown */}
               <div>
-                <div className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-[#006B68]">
-                  <Activity className="h-3.5 w-3.5" />
-                  <span>Chi tiết Token &amp; Thời gian hồi phục từng Model</span>
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-bold text-[#006B68]">
+                  <div className="flex items-center gap-1.5">
+                    <Activity className="h-3.5 w-3.5" />
+                    <span>Chi tiết Token, Giới hạn &amp; Thời gian hồi phục từng Model</span>
+                  </div>
+                  <span className="rounded-full bg-[#E6F4F3] px-2 py-0.5 text-[10px] font-semibold text-[#005B58]">
+                    Tự động đồng bộ ({AI_MODELS.length} Model)
+                  </span>
                 </div>
 
-                {stats.byModel.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[#BED9D6] bg-[#F7FBFB] p-4 text-center text-xs text-slate-500">
-                    Chưa có lượt gọi AI thật nào được ghi nhận. Khi bạn bấm{' '}
-                    <b>Test</b>, <b>Chat Nhân viên</b> hoặc{' '}
-                    <b>Giao Việc &amp; Chạy AI Thật</b>, số lượng request, token và
-                    đồng hồ hồi phục sẽ tự động cập nhật tại đây.
-                  </div>
-                ) : (
-                  <div className="overflow-hidden rounded-xl border border-[#CCE3E1] bg-white">
-                    <table className="w-full text-left text-[11px]">
-                      <thead className="border-b border-[#DCEEEB] bg-[#F2F9F8] text-[10px] font-bold uppercase text-[#005B58]">
-                        <tr>
-                          <th className="px-3 py-2">Model</th>
-                          <th className="px-2 py-2 text-right">Req</th>
-                          <th className="px-2 py-2 text-right">Tổng Token</th>
-                          <th className="px-3 py-2 text-right">Hồi phục (5h)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#EAF4F3]">
-                        {stats.byModel.map((row) => {
-                          const isLocal = row.provider
-                            .toLowerCase()
-                            .includes('ollama');
-                          const resetMs =
-                            !isLocal && row.oldest5hTs
-                              ? Math.max(0, row.oldest5hTs + FIVE_HOURS_MS - now)
-                              : 0;
-                          return (
-                            <tr
-                              key={`${row.provider}-${row.model}`}
-                              className="hover:bg-[#F7FBFB]"
-                            >
-                              <td className="px-3 py-2">
-                                <div className="flex items-center gap-1.5 font-mono font-semibold text-[#0F2F2E]">
-                                  <Cpu className="h-3 w-3 text-[#006B68]" />
-                                  <span>{row.model}</span>
-                                </div>
-                                <div className="text-[9.5px] text-slate-500">
-                                  {row.provider} • In {formatNumber(row.inputTokens)} / Out{' '}
-                                  {formatNumber(row.outputTokens)}
-                                </div>
-                              </td>
-                              <td className="px-2 py-2 text-right font-semibold tabular-nums">
-                                {formatNumber(row.requests)}
-                              </td>
-                              <td className="px-2 py-2 text-right font-bold text-[#006B68] tabular-nums">
-                                {formatNumber(row.totalTokens)}
-                              </td>
-                              <td className="px-3 py-2 text-right tabular-nums">
-                                {isLocal ? (
-                                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                                    Không giới hạn
-                                  </span>
-                                ) : resetMs > 0 ? (
-                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                                    <Clock className="h-2.5 w-2.5" />
-                                    {formatCountdownLive(resetMs)}
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] font-semibold text-emerald-700">
-                                    Đã hồi phục
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+                <div className="overflow-hidden rounded-xl border border-[#CCE3E1] bg-white">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="border-b border-[#DCEEEB] bg-[#F2F9F8] text-[10px] font-bold uppercase text-[#005B58]">
+                      <tr>
+                        <th className="px-3 py-2">Model</th>
+                        <th className="px-2 py-2">Giới hạn / Gói</th>
+                        <th className="px-2 py-2 text-right">Req</th>
+                        <th className="px-2 py-2 text-right">Tổng Token</th>
+                        <th className="px-3 py-2 text-right">Hồi phục (5h)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#EAF4F3]">
+                      {stats.byModel.map((row) => {
+                        const isLocal = row.provider
+                          .toLowerCase()
+                          .includes('ollama');
+                        const resetMs =
+                          !isLocal && row.oldest5hTs
+                            ? Math.max(0, row.oldest5hTs + FIVE_HOURS_MS - now)
+                            : 0;
+                        return (
+                          <tr
+                            key={`${row.provider}-${row.model}`}
+                            className="hover:bg-[#F7FBFB]"
+                          >
+                            <td className="px-3 py-2">
+                              <div className="flex items-center gap-1.5 font-mono font-semibold text-[#0F2F2E]">
+                                <Cpu className="h-3 w-3 shrink-0 text-[#006B68]" />
+                                <span>{row.model}</span>
+                              </div>
+                              <div className="text-[9.5px] text-slate-500">
+                                {row.provider} • In {formatNumber(row.inputTokens)} / Out{' '}
+                                {formatNumber(row.outputTokens)}
+                              </div>
+                            </td>
+                            <td className="px-2 py-2">
+                              <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-700">
+                                {row.quotaLabel}
+                              </span>
+                            </td>
+                            <td className="px-2 py-2 text-right font-semibold tabular-nums">
+                              {formatNumber(row.requests)}
+                            </td>
+                            <td className="px-2 py-2 text-right font-bold text-[#006B68] tabular-nums">
+                              {formatNumber(row.totalTokens)}
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums">
+                              {isLocal ? (
+                                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                  Không giới hạn
+                                </span>
+                              ) : row.requests === 0 ? (
+                                <span className="text-[10px] font-semibold text-slate-400">
+                                  Sẵn sàng
+                                </span>
+                              ) : resetMs > 0 ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                  <Clock className="h-2.5 w-2.5" />
+                                  {formatCountdownLive(resetMs)}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-emerald-700">
+                                  Đã hồi phục
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           ) : (

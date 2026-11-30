@@ -11,8 +11,10 @@ import {
   ExternalLink,
   KeyRound,
   Loader2,
+  Lock,
   PlugZap,
   Server,
+  ShieldCheck,
   Sparkles,
   Trophy,
   Upload,
@@ -149,6 +151,14 @@ export const ApiConfigModal: React.FC = () => {
   const [ollamaDraft, setOllamaDraft] = useState(ollamaUrl);
   const [ollamaModelDraft, setOllamaModelDraft] = useState(ollamaModel);
   const [showSecrets, setShowSecrets] = useState(false);
+  const [pinEnabled, setPinEnabled] = useState(false);
+  const [pinPromptAction, setPinPromptAction] = useState<
+    null | 'reveal' | 'export-json' | 'export-env'
+  >(null);
+  const [revealPinInput, setRevealPinInput] = useState('');
+  const [revealPinError, setRevealPinError] = useState<string | null>(null);
+  const [verifyingPin, setVerifyingPin] = useState(false);
+  const [verifiedRevealPin, setVerifiedRevealPin] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [ioNotice, setIoNotice] = useState<string | null>(null);
   const [expiries, setExpiries] = useState<ApiKeyExpiryMap>(() =>
@@ -190,6 +200,18 @@ export const ApiConfigModal: React.FC = () => {
       setOllamaDraft(ollamaUrl);
       setOllamaModelDraft(ollamaModel);
       setIoNotice(null);
+      setShowSecrets(false);
+      setPinPromptAction(null);
+      setRevealPinInput('');
+      setRevealPinError(null);
+      setVerifyingPin(false);
+      setVerifiedRevealPin('');
+      fetch('/api/auth/status')
+        .then((r) => r.json())
+        .then((d: { pinEnabled?: boolean }) =>
+          setPinEnabled(Boolean(d.pinEnabled))
+        )
+        .catch(() => setPinEnabled(false));
       setTestResults({
         openrouter: { status: 'idle' },
         groq: { status: 'idle' },
@@ -265,13 +287,27 @@ export const ApiConfigModal: React.FC = () => {
     agents.forEach((a) => setAgentModel(a.id, model));
   };
 
-  const handleExportKeys = async (format: 'json' | 'env') => {
+  const performExportWithPin = async (
+    format: 'json' | 'env',
+    exactPin: string
+  ) => {
     let serverKeys: KeyBundle = {};
     try {
-      const res = await fetch('/api/export-env-keys');
-      if (res.ok) serverKeys = (await res.json()) as KeyBundle;
+      const res = await fetch('/api/export-env-keys', {
+        headers: { 'X-Reveal-Pin': exactPin },
+      });
+      if (res.ok) {
+        serverKeys = (await res.json()) as KeyBundle;
+      } else {
+        const errJson = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        setIoNotice(`🔒 ${errJson.error || 'Không đủ quyền xuất khóa.'}`);
+        return;
+      }
     } catch {
-      // ignore
+      setIoNotice('⚠️ Không thể kết nối backend để xuất khóa.');
+      return;
     }
     const merged: KeyBundle = {
       openRouterApiKey: openRouterDraft.trim() || serverKeys.openRouterApiKey || '',
@@ -316,6 +352,115 @@ export const ApiConfigModal: React.FC = () => {
         format === 'json' ? 'bidv_ai_api_keys.json' : 'bidv_ai_api_keys.env'
       }.`
     );
+  };
+
+  const handleExportKeys = async (format: 'json' | 'env') => {
+    if (!pinEnabled) {
+      setIoNotice(
+        '🔒 Chưa thiết lập APP_ACCESS_PIN trong file .env trên máy chủ! Hãy cấu hình APP_ACCESS_PIN trực tiếp trong .env để mở khóa xuất key.'
+      );
+      return;
+    }
+    if (verifiedRevealPin) {
+      await performExportWithPin(format, verifiedRevealPin);
+      return;
+    }
+    setRevealPinInput('');
+    setRevealPinError(null);
+    setPinPromptAction(format === 'json' ? 'export-json' : 'export-env');
+  };
+
+  const handleRequestToggleSecrets = () => {
+    if (showSecrets) {
+      setShowSecrets(false);
+      setVerifiedRevealPin('');
+      return;
+    }
+    setRevealPinInput('');
+    setRevealPinError(null);
+    setPinPromptAction('reveal');
+  };
+
+  const handleVerifyRevealPin = async () => {
+    const clean = revealPinInput.trim();
+    if (!clean) {
+      setRevealPinError('Vui lòng nhập mã APP_ACCESS_PIN.');
+      return;
+    }
+    setVerifyingPin(true);
+    setRevealPinError(null);
+    try {
+      const res = await fetch('/api/auth/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: clean }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        pinEnabled?: boolean;
+        error?: string;
+      };
+      if (data.pinEnabled !== undefined) {
+        setPinEnabled(Boolean(data.pinEnabled));
+      }
+      if (!res.ok || !data.ok) {
+        setRevealPinError(data.error || 'Sai mã PIN truy cập!');
+        return;
+      }
+
+      const pending = pinPromptAction;
+      if (pending === 'reveal') {
+        // Fetch server .env keys so revealing works even from mobile / fresh browsers
+        try {
+          const keysRes = await fetch('/api/export-env-keys', {
+            headers: { 'X-Reveal-Pin': clean },
+          });
+          if (keysRes.ok) {
+            const serverKeys = (await keysRes.json()) as KeyBundle;
+            if (!openRouterDraft.trim() && serverKeys.openRouterApiKey) {
+              setOpenRouterDraft(serverKeys.openRouterApiKey);
+            }
+            if (!groqDraft.trim() && serverKeys.groqApiKey) {
+              setGroqDraft(serverKeys.groqApiKey);
+            }
+            if (!geminiDraft.trim() && serverKeys.geminiApiKey) {
+              setGeminiDraft(serverKeys.geminiApiKey);
+            }
+            if (!nvidiaDraft.trim() && serverKeys.nvidiaApiKey) {
+              setNvidiaDraft(serverKeys.nvidiaApiKey);
+            }
+            if (!cfAccountDraft.trim() && serverKeys.cloudflareAccountId) {
+              setCfAccountDraft(serverKeys.cloudflareAccountId);
+            }
+            if (!cfTokenDraft.trim() && serverKeys.cloudflareApiToken) {
+              setCfTokenDraft(serverKeys.cloudflareApiToken);
+            }
+            if (serverKeys.ollamaUrl) setOllamaDraft(serverKeys.ollamaUrl);
+            if (serverKeys.ollamaModel) setOllamaModelDraft(serverKeys.ollamaModel);
+          }
+        } catch {
+          // fallback to locally held drafts
+        }
+        setVerifiedRevealPin(clean);
+        setShowSecrets(true);
+        setPinPromptAction(null);
+        setRevealPinInput('');
+        setRevealPinError(null);
+      } else if (pending === 'export-json' || pending === 'export-env') {
+        setVerifiedRevealPin(clean);
+        setPinPromptAction(null);
+        setRevealPinInput('');
+        setRevealPinError(null);
+        await performExportWithPin(
+          pending === 'export-json' ? 'json' : 'env',
+          clean
+        );
+      }
+    } catch {
+      setRevealPinError('Không kết nối được máy chủ để xác thực mã PIN.');
+    } finally {
+      setVerifyingPin(false);
+    }
   };
 
   const triggerImportFor = (target: 'all' | ProviderKey) => {
@@ -481,14 +626,32 @@ export const ApiConfigModal: React.FC = () => {
     e.preventDefault();
     setIsSaving(true);
     await setApiSettings({
-      geminiApiKey: geminiDraft,
-      githubToken: '',
-      groqApiKey: groqDraft,
-      openRouterApiKey: openRouterDraft,
-      nvidiaApiKey: nvidiaDraft,
-      mistralApiKey: '',
-      cloudflareAccountId: cfAccountDraft,
-      cloudflareApiToken: cfTokenDraft,
+      geminiApiKey:
+        !showSecrets && !geminiDraft.trim() && hasEnvGeminiKey
+          ? undefined
+          : geminiDraft,
+      githubToken: undefined,
+      groqApiKey:
+        !showSecrets && !groqDraft.trim() && hasEnvGroqKey
+          ? undefined
+          : groqDraft,
+      openRouterApiKey:
+        !showSecrets && !openRouterDraft.trim() && hasEnvOpenRouterKey
+          ? undefined
+          : openRouterDraft,
+      nvidiaApiKey:
+        !showSecrets && !nvidiaDraft.trim() && hasEnvNvidiaKey
+          ? undefined
+          : nvidiaDraft,
+      mistralApiKey: undefined,
+      cloudflareAccountId:
+        !showSecrets && !cfAccountDraft.trim() && hasEnvCloudflareKey
+          ? undefined
+          : cfAccountDraft,
+      cloudflareApiToken:
+        !showSecrets && !cfTokenDraft.trim() && hasEnvCloudflareKey
+          ? undefined
+          : cfTokenDraft,
       ollamaUrl: ollamaDraft,
       ollamaModel: ollamaModelDraft,
     });
@@ -602,32 +765,32 @@ export const ApiConfigModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#042423]/55 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#042423]/55 p-2 sm:p-4 backdrop-blur-sm"
       onClick={() => setApiModalOpen(false)}
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#B8D8D5] bg-white shadow-2xl"
+        className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[#B8D8D5] bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[#D2E6E4] bg-gradient-to-r from-[#005B58] to-[#007470] px-5 py-3 text-white">
-          <div className="flex items-center gap-2">
-            <KeyRound className="h-4.5 w-4.5 text-[#FFC62F]" />
-            <h2 className="text-sm font-bold">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#D2E6E4] bg-gradient-to-r from-[#005B58] to-[#007470] px-3.5 sm:px-5 py-2.5 sm:py-3 text-white">
+          <div className="flex items-center gap-2 min-w-0">
+            <KeyRound className="h-4 w-4 shrink-0 text-[#FFC62F]" />
+            <h2 className="truncate text-xs sm:text-sm font-bold">
               Cấu hình API Key (6 Nguồn Miễn Phí) &amp; Dashboard Model AI
             </h2>
           </div>
           <button
             type="button"
             onClick={() => setApiModalOpen(false)}
-            className="rounded-lg p-1 text-teal-100 transition hover:bg-white/15 hover:text-white"
+            className="rounded-lg p-1 text-teal-100 transition hover:bg-white/15 hover:text-white shrink-0"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Sub-Tabs: API Keys Config ↔ Model Usage Arena Dashboard */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[#DCEEEB] bg-[#F4FAFA] px-5 py-2">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#DCEEEB] bg-[#F4FAFA] px-3.5 sm:px-5 py-2">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -993,16 +1156,21 @@ export const ApiConfigModal: React.FC = () => {
                 )}
               </div>
 
-              {/* Quick Assign All Agents */}
+              {/* Quick Assign All Agents + Reveal Key Button (opens PIN Access Login popup) */}
               <div className="rounded-xl border border-[#DCEEEB] bg-[#F2F9F8] px-3 py-2">
-                <div className="mb-1.5 flex items-center justify-between">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
                   <span className="text-[10.5px] font-bold text-[#006B68]">
                     Gán nhanh 1 model Free cho toàn bộ đội hình:
                   </span>
                   <button
                     type="button"
-                    onClick={() => setShowSecrets((v) => !v)}
-                    className="flex items-center gap-1 text-[10.5px] font-semibold text-slate-500 hover:text-[#006B68]"
+                    onClick={handleRequestToggleSecrets}
+                    className={`flex items-center gap-1 rounded-md border px-2.5 py-1 text-[10.5px] font-bold transition ${
+                      showSecrets
+                        ? 'border-[#006B68] bg-[#006B68] text-[#FFC62F] hover:bg-[#005552]'
+                        : 'border-[#B8D8D5] bg-white text-[#005B58] hover:bg-[#006B68] hover:text-white'
+                    }`}
+                    title="Nhập mã APP_ACCESS_PIN (cấu hình trong .env máy chủ) để xem API Key"
                   >
                     {showSecrets ? (
                       <>
@@ -1103,7 +1271,11 @@ export const ApiConfigModal: React.FC = () => {
                     type={showSecrets ? 'text' : 'password'}
                     value={cfTokenDraft}
                     onChange={(e) => setCfTokenDraft(e.target.value)}
-                    placeholder="Workers AI API Token..."
+                    placeholder={
+                      hasEnvCloudflareKey && !cfTokenDraft
+                        ? '•••••••••••• (đã lưu .env — bấm "Hiện key")'
+                        : 'Workers AI API Token...'
+                    }
                     className="rounded-lg border border-orange-200 bg-white px-2.5 py-1.5 font-mono text-xs outline-none focus:border-orange-500"
                   />
                 </div>
@@ -1158,7 +1330,11 @@ export const ApiConfigModal: React.FC = () => {
                   type={showSecrets ? 'text' : 'password'}
                   value={openRouterDraft}
                   onChange={(e) => setOpenRouterDraft(e.target.value)}
-                  placeholder="sk-or-v1-..."
+                  placeholder={
+                    hasEnvOpenRouterKey && !openRouterDraft
+                      ? '•••••••••••• (đã lưu .env — bấm "Hiện key")'
+                      : 'sk-or-v1-...'
+                  }
                   className="w-full rounded-lg border border-[#BED9D6] bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-[#006B68]"
                 />
                 {renderExpiryControl('openrouter')}
@@ -1209,7 +1385,11 @@ export const ApiConfigModal: React.FC = () => {
                   type={showSecrets ? 'text' : 'password'}
                   value={groqDraft}
                   onChange={(e) => setGroqDraft(e.target.value)}
-                  placeholder="gsk_..."
+                  placeholder={
+                    hasEnvGroqKey && !groqDraft
+                      ? '•••••••••••• (đã lưu .env — bấm "Hiện key")'
+                      : 'gsk_...'
+                  }
                   className="w-full rounded-lg border border-[#BED9D6] bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-[#006B68]"
                 />
                 {renderExpiryControl('groq')}
@@ -1260,7 +1440,11 @@ export const ApiConfigModal: React.FC = () => {
                   type={showSecrets ? 'text' : 'password'}
                   value={geminiDraft}
                   onChange={(e) => setGeminiDraft(e.target.value)}
-                  placeholder="AIzaSy... hoặc AQ...."
+                  placeholder={
+                    hasEnvGeminiKey && !geminiDraft
+                      ? '•••••••••••• (đã lưu .env — bấm "Hiện key")'
+                      : 'AIzaSy... hoặc AQ....'
+                  }
                   className="w-full rounded-lg border border-[#BED9D6] bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-[#006B68]"
                 />
                 {renderExpiryControl('gemini')}
@@ -1311,7 +1495,11 @@ export const ApiConfigModal: React.FC = () => {
                   type={showSecrets ? 'text' : 'password'}
                   value={nvidiaDraft}
                   onChange={(e) => setNvidiaDraft(e.target.value)}
-                  placeholder="nvapi-..."
+                  placeholder={
+                    hasEnvNvidiaKey && !nvidiaDraft
+                      ? '•••••••••••• (đã lưu .env — bấm "Hiện key")'
+                      : 'nvapi-...'
+                  }
                   className="w-full rounded-lg border border-[#BED9D6] bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-[#006B68]"
                 />
                 {renderExpiryControl('nvidia')}
@@ -1366,10 +1554,10 @@ export const ApiConfigModal: React.FC = () => {
             </div>
 
             {/* Footer Buttons */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[#D2E6E4] bg-white px-5 py-3">
-              <span className="text-[10.5px] text-slate-500">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#D2E6E4] bg-white px-3.5 sm:px-5 py-2.5 sm:py-3">
+              <span className="text-[10px] sm:text-[10.5px] text-slate-500">
                 Bấm <b>Lưu cấu hình</b> sẽ tự động ghi xuống file{' '}
-                <code>.env</code> cục bộ.
+                <code>.env</code> cục bộ (mã <code>APP_ACCESS_PIN</code> chỉnh trực tiếp trong <code>.env</code>).
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -1391,6 +1579,116 @@ export const ApiConfigModal: React.FC = () => {
           </form>
         )}
       </div>
+
+      {/* Centered PIN Access Login Popup — opens only when user clicks "Hiện key" or "Export" */}
+      {pinPromptAction && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-[#022423]/70 p-4 backdrop-blur-sm"
+          onClick={(e) => {
+            e.stopPropagation();
+            setPinPromptAction(null);
+            setRevealPinError(null);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-teal-400/40 bg-white p-5 text-[#0F2F2E] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-col items-center text-center">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#006B68] text-[#FFC62F] shadow-md">
+                <Lock className="h-5 w-5" />
+              </div>
+              <h3 className="mt-3 text-sm font-extrabold text-[#004D4A]">
+                Xác thực mã PIN Access
+              </h3>
+              <p className="mt-1 text-[11.5px] text-slate-600">
+                {!pinEnabled
+                  ? 'Chưa thiết lập APP_ACCESS_PIN trong file .env trên máy chủ. Hãy thêm dòng APP_ACCESS_PIN=mã_của_bạn trực tiếp trong .env để mở khóa xem/xuất API Key.'
+                  : pinPromptAction === 'reveal'
+                  ? 'Nhập mã APP_ACCESS_PIN (cấu hình trong file .env máy chủ) để hiển thị API Key.'
+                  : 'Nhập mã APP_ACCESS_PIN (cấu hình trong file .env máy chủ) để xuất tệp API Key.'}
+              </p>
+            </div>
+
+            {pinEnabled ? (
+              <div className="mt-4">
+                <label className="mb-1 flex items-center gap-1.5 text-[11px] font-bold text-[#006B68]">
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span>Mã PIN truy cập (APP_ACCESS_PIN)</span>
+                </label>
+                <input
+                  type="password"
+                  autoFocus
+                  value={revealPinInput}
+                  onChange={(e) => setRevealPinInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleVerifyRevealPin();
+                    }
+                  }}
+                  placeholder="Nhập mã PIN..."
+                  className="w-full rounded-xl border-2 border-[#B8D8D5] bg-[#F7FBFB] px-3.5 py-2.5 text-center font-mono text-sm tracking-widest outline-none focus:border-[#006B68] focus:bg-white"
+                />
+
+                {revealPinError && (
+                  <div className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-center text-[11px] font-semibold text-rose-700">
+                    ⚠️ {revealPinError}
+                  </div>
+                )}
+
+                <div className="mt-4 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPinPromptAction(null);
+                      setRevealPinError(null);
+                    }}
+                    className="flex-1 rounded-xl border border-slate-300 bg-white py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-50"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={verifyingPin || !revealPinInput.trim()}
+                    onClick={() => void handleVerifyRevealPin()}
+                    className="flex flex-[1.5] items-center justify-center gap-1.5 rounded-xl bg-[#006B68] py-2 text-xs font-extrabold text-[#FFC62F] shadow-md transition hover:bg-[#005552] disabled:opacity-50"
+                  >
+                    {verifyingPin ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {verifyingPin
+                        ? 'Đang kiểm tra...'
+                        : pinPromptAction === 'reveal'
+                        ? 'Mở khóa xem Key'
+                        : 'Xác nhận xuất'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4">
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 font-mono text-[11px] text-amber-900">
+                  APP_ACCESS_PIN=123456
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinPromptAction(null);
+                    setRevealPinError(null);
+                  }}
+                  className="mt-3 w-full rounded-xl bg-[#006B68] py-2 text-xs font-bold text-white hover:bg-[#005552]"
+                >
+                  Đã hiểu
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

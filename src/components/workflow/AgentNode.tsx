@@ -6,6 +6,7 @@ import {
   Cpu,
   FastForward,
   FileCode2,
+  Film,
   Image as ImageIcon,
   Loader2,
   Lock,
@@ -35,6 +36,7 @@ export const AgentNode: React.FC<NodeProps<AgentFlowNode>> = ({ data }) => {
   const toggleAgentLock = useOfficeStore((s) => s.toggleAgentLock);
   const runSingleAgent = useOfficeStore((s) => s.runSingleAgent);
   const runWorkflowFromStep = useOfficeStore((s) => s.runWorkflowFromStep);
+  const updateAgentProfile = useOfficeStore((s) => s.updateAgentProfile);
   const isWorkflowRunning = useOfficeStore((s) => s.workflow.isRunning);
   const artifactObj = useOfficeStore((s) =>
     agent.lastArtifact ? s.generatedArtifacts[agent.lastArtifact] : undefined
@@ -43,10 +45,23 @@ export const AgentNode: React.FC<NodeProps<AgentFlowNode>> = ({ data }) => {
   const isWorking = agent.status === 'working';
   const isLocked = Boolean(agent.locked);
   const hasImageOutput = Boolean(artifactObj?.imageDataUrl);
+  const hasVideoOutput = Boolean(artifactObj?.videoUrl);
   const isHtmlOutput = Boolean(
     artifactObj && extractRunnableHtml(artifactObj.fileName, artifactObj.content)
   );
   const [isEditingNote, setIsEditingNote] = useState(false);
+  const [isEditingOutput, setIsEditingOutput] = useState(false);
+  const [outputDraft, setOutputDraft] = useState(agent.outputFile);
+
+  const applyOutputExt = (ext: string) => {
+    const base = (agent.outputFile || 'output')
+      .replace(/\.[^.]+$/, '')
+      .trim() || 'output';
+    const nextFile = `${base}${ext}`;
+    setOutputDraft(nextFile);
+    updateAgentProfile(agent.id, { outputFile: nextFile });
+    setIsEditingOutput(false);
+  };
 
   return (
     <div
@@ -255,31 +270,99 @@ export const AgentNode: React.FC<NodeProps<AgentFlowNode>> = ({ data }) => {
             ? 'Hoàn thành'
             : 'Chờ tác vụ'}
         </span>
-        {agent.lastArtifact ? (
+        {agent.lastArtifact && !isEditingOutput ? (
+          <div className="nodrag nopan flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => openArtifactViewer(agent.lastArtifact!)}
+              className="flex items-center gap-1 rounded-md border border-amber-400 bg-[#FFC62F] px-2 py-0.5 font-mono text-[9.5px] font-extrabold text-[#004D4A] shadow-[0_2px_8px_rgba(255,198,47,0.45)] transition hover:brightness-95 active:scale-95"
+              title="Nhấp để mở cửa sổ Xem / Sửa nội dung / Chạy thử HTML / Tải tệp"
+            >
+              {hasVideoOutput ? (
+                <Film className="h-3 w-3 shrink-0" />
+              ) : hasImageOutput ? (
+                <ImageIcon className="h-3 w-3 shrink-0" />
+              ) : isHtmlOutput ? (
+                <Play className="h-3 w-3 shrink-0 fill-current" />
+              ) : (
+                <FileCode2 className="h-3 w-3 shrink-0" />
+              )}
+              <span className="max-w-[110px] truncate">
+                {isHtmlOutput ? `Chạy: ${agent.lastArtifact}` : agent.lastArtifact}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOutputDraft(agent.outputFile);
+                setIsEditingOutput(true);
+              }}
+              className="rounded p-0.5 text-slate-400 hover:bg-[#E6F4F3] hover:text-[#006B68]"
+              title="Đổi định dạng file đầu ra (.mp4, .png, .html, .csv, .md...)"
+            >
+              <Pencil className="h-2.5 w-2.5" />
+            </button>
+          </div>
+        ) : isEditingOutput ? (
+          <div
+            className="nodrag nopan flex flex-col items-end gap-1"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-1">
+              <input
+                type="text"
+                autoFocus
+                value={outputDraft}
+                onChange={(e) => setOutputDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    updateAgentProfile(agent.id, { outputFile: outputDraft });
+                    setIsEditingOutput(false);
+                  } else if (e.key === 'Escape') {
+                    setIsEditingOutput(false);
+                  }
+                }}
+                className="w-28 rounded border border-[#006B68] bg-white px-1.5 py-0.5 font-mono text-[9.5px] text-[#0F2F2E] outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  updateAgentProfile(agent.id, { outputFile: outputDraft });
+                  setIsEditingOutput(false);
+                }}
+                className="rounded bg-[#006B68] px-1.5 py-0.5 text-[9px] font-bold text-white"
+              >
+                Lưu
+              </button>
+            </div>
+            <div className="flex flex-wrap justify-end gap-1">
+              {['.mp4', '.png', '.html', '.md', '.csv', '.json'].map((ext) => (
+                <button
+                  key={ext}
+                  type="button"
+                  onClick={() => applyOutputExt(ext)}
+                  className="rounded border border-[#B8D8D5] bg-[#F2F9F8] px-1 py-0.2 font-mono text-[8.5px] font-bold text-[#005B58] hover:bg-[#006B68] hover:text-white"
+                >
+                  {ext}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              openArtifactViewer(agent.lastArtifact!);
+              setOutputDraft(agent.outputFile);
+              setIsEditingOutput(true);
             }}
-            className="nodrag flex items-center gap-1 rounded-md border border-amber-400 bg-[#FFC62F] px-2 py-0.5 font-mono text-[9.5px] font-extrabold text-[#004D4A] shadow-[0_2px_8px_rgba(255,198,47,0.45)] transition hover:brightness-95 active:scale-95"
-            title="Nhấp để mở cửa sổ Xem / Sửa nội dung / Chạy thử HTML / Tải tệp"
+            className="nodrag nopan flex items-center gap-1 rounded px-1 py-0.5 font-mono text-[9.5px] text-slate-500 transition hover:bg-[#E6F4F3] hover:text-[#006B68]"
+            title="Nhấp để đổi định dạng file kết quả (.mp4, .png, .html, .csv, .md...)"
           >
-            {hasImageOutput ? (
-              <ImageIcon className="h-3 w-3 shrink-0" />
-            ) : isHtmlOutput ? (
-              <Play className="h-3 w-3 shrink-0 fill-current" />
-            ) : (
-              <FileCode2 className="h-3 w-3 shrink-0" />
-            )}
-            <span className="max-w-[130px] truncate">
-              {isHtmlOutput ? `Chạy: ${agent.lastArtifact}` : agent.lastArtifact}
-            </span>
+            <span className="max-w-[112px] truncate">{agent.outputFile}</span>
+            <Pencil className="h-2.5 w-2.5 opacity-60" />
           </button>
-        ) : (
-          <span className="max-w-[125px] truncate font-mono text-[9.5px] text-slate-400">
-            {agent.outputFile}
-          </span>
         )}
       </div>
 

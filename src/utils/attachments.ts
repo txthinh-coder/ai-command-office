@@ -1,6 +1,7 @@
 import { AttachmentItem } from '../types/office';
 
-const MAX_FILE_SIZE_BYTES = 6 * 1024 * 1024; // 6 MB per file
+const MAX_FILE_SIZE_BYTES = 8 * 1024 * 1024; // 8 MB per standard file
+const MAX_VIDEO_SIZE_BYTES = 24 * 1024 * 1024; // 24 MB per video clip (Gemini Omni Flash)
 const MAX_TEXT_CHARS = 24_000;
 
 const TEXT_EXTENSIONS = new Set([
@@ -68,16 +69,43 @@ export async function readFilesToAttachments(
   const errors: string[] = [];
 
   for (const file of files) {
-    if (file.size > MAX_FILE_SIZE_BYTES) {
-      errors.push(`"${file.name}" vượt quá 6 MB.`);
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    const mime = file.type || '';
+    const isVideo =
+      mime.startsWith('video/') ||
+      ['mp4', 'webm', 'mov', 'm4v', 'avi'].includes(ext);
+
+    if (isVideo && file.size > MAX_VIDEO_SIZE_BYTES) {
+      errors.push(
+        `"${file.name}" vượt quá 24 MB (khuyên cắt clip ≤ 15 giây 720p cho Gemini Omni 1.2 Flash).`
+      );
+      continue;
+    }
+    if (!isVideo && file.size > MAX_FILE_SIZE_BYTES) {
+      errors.push(`"${file.name}" vượt quá 8 MB.`);
       continue;
     }
 
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-    const mime = file.type || '';
-
     try {
-      if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
+      if (isVideo) {
+        const dataUrl = await readAsDataURL(file);
+        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
+        items.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          mimeType:
+            mime ||
+            (ext === 'webm'
+              ? 'video/webm'
+              : ext === 'mov'
+              ? 'video/mov'
+              : 'video/mp4'),
+          size: file.size,
+          kind: 'video',
+          dataUrl,
+          base64,
+        });
+      } else if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
         const dataUrl = await readAsDataURL(file);
         const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : '';
         items.push({

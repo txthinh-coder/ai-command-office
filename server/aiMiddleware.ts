@@ -1,9 +1,47 @@
 import { execFile } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type { IncomingMessage, ServerResponse } from 'http';
 import type { Plugin } from 'vite';
-import { loadEnv } from 'vite';
+
+function loadDotEnvSync(envPath: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  try {
+    if (!fs.existsSync(envPath)) return out;
+    const raw = fs.readFileSync(envPath, 'utf-8');
+    for (const line of raw.split(/\r?\n/)) {
+      const clean = line.trim();
+      if (!clean || clean.startsWith('#')) continue;
+      const eq = clean.indexOf('=');
+      if (eq <= 0) continue;
+      const key = clean.slice(0, eq).trim();
+      const val = clean
+        .slice(eq + 1)
+        .trim()
+        .replace(/^["']|["']$/g, '');
+      out[key] = val;
+    }
+  } catch {
+    // ignore missing or unreadable .env
+  }
+  return out;
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf-8');
+  const bufB = Buffer.from(b, 'utf-8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function makePinSessionToken(pin: string): string {
+  return crypto
+    .createHmac('sha256', pin)
+    .update('bidv-ai-command-office-session-v1')
+    .digest('hex');
+}
 
 interface SharedKeysPayload {
   apiKey?: string;
@@ -21,7 +59,7 @@ interface SharedKeysPayload {
 interface AttachmentPayload {
   name: string;
   mimeType: string;
-  kind: 'image' | 'text' | 'pdf';
+  kind: 'image' | 'text' | 'pdf' | 'video';
   textContent?: string;
   base64?: string;
   dataUrl?: string;
@@ -107,6 +145,7 @@ interface SaveProjectPayload {
     agentName?: string;
     content: string;
     imageDataUrl?: string;
+    videoUrl?: string;
     mimeType?: string;
   }>;
 }
@@ -139,6 +178,10 @@ function guessMimeByExt(filePath: string): string {
     '.jpeg': 'image/jpeg',
     '.webp': 'image/webp',
     '.svg': 'image/svg+xml',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+    '.mov': 'video/quicktime',
+    '.pdf': 'application/pdf',
     '.md': 'text/markdown; charset=utf-8',
     '.txt': 'text/plain; charset=utf-8',
     '.yaml': 'text/yaml; charset=utf-8',
@@ -186,6 +229,14 @@ function formatDateTimeFileTag(date = new Date()): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`;
 }
 
+function getCurrentDateContext(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const dd = pad(date.getDate());
+  const mm = pad(date.getMonth() + 1);
+  const yyyy = date.getFullYear();
+  return `THỜI GIAN HỆ THỐNG HIỆN TẠI: Ngày ${dd}/${mm}/${yyyy} (Năm hiện tại là ${yyyy}). BẮT BUỘC dùng năm ${yyyy} cho mọi dòng bản quyền (© ${yyyy}), ngày lập báo cáo, tiêu đề và mốc thời gian — TUYỆT ĐỐI KHÔNG tự điền năm cũ như 2024 hay 2025.`;
+}
+
 const GEMINI_MODEL_ID_MAP: Record<string, string> = {
   'Gemini 3.5 Flash-Lite (Free)': 'gemini-3.5-flash-lite',
   'Gemini 4 Hydrogen (Free)': 'gemini-4-hydrogen',
@@ -195,6 +246,11 @@ const GEMINI_MODEL_ID_MAP: Record<string, string> = {
   'Gemini 4 Carbon': 'gemini-4-carbon',
   'Gemini Nano Banana 2.1 (Tạo Ảnh)': 'gemini-nano-banana-2.1',
   'Gemini 3.1 Flash-Lite Image (Tạo Ảnh Nhanh)': 'gemini-3.1-flash-lite-image',
+  'Gemini Omni 1.2 Flash (Video / Hoạt họa)': 'gemini-omni-1.2-flash',
+  'Gemini Omni 1.2 Flash': 'gemini-omni-1.2-flash',
+  'gemini-omni-1.2-flash': 'gemini-omni-1.2-flash',
+  'Gemini Omni 1.1 Flash': 'gemini-omni-1.1-flash',
+  'gemini-omni-1.1-flash': 'gemini-omni-1.1-flash',
   // Legacy deprecated labels automatically upgraded to current Gemini models
   'Gemini 2.5 Flash': 'gemini-3.5-flash-lite',
   'Gemini 2.0 Flash': 'gemini-3.5-flash-lite',
@@ -205,6 +261,16 @@ const GEMINI_IMAGE_MODELS = new Set([
   'gemini-nano-banana-2.1',
   'gemini-3.1-flash-lite-image',
 ]);
+
+const GEMINI_VIDEO_MODELS = new Set([
+  'gemini-omni-1.2-flash',
+  'gemini-omni-1.1-flash',
+]);
+
+const GEMINI_VIDEO_FALLBACK_ORDER = [
+  'gemini-omni-1.2-flash',
+  'gemini-omni-1.1-flash',
+];
 
 const GEMINI_IMAGE_FALLBACK_ORDER = [
   'gemini-nano-banana-2.1',
@@ -386,8 +452,8 @@ function readJsonBody<T>(req: IncomingMessage): Promise<T> {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 18_000_000) {
-        reject(new Error('Payload quá lớn (>18MB). Hãy giảm kích thước ảnh/tệp đính kèm.'));
+      if (raw.length > 42_000_000) {
+        reject(new Error('Payload quá lớn (>42MB). Hãy nén hoặc cắt ngắn video (≤ 15 giây, 720p).'));
       }
     });
     req.on('end', () => {
@@ -744,183 +810,270 @@ function resolveOpenAICompatProvider(
   return null;
 }
 
-export function aiOfficeApiPlugin(): Plugin {
-  return {
-    name: 'ai-office-api-middleware',
-    configureServer(server) {
-      const rootDir = process.cwd();
-      const envFilePath = path.join(rootDir, '.env');
-      const logsDirPath = path.join(rootDir, 'logs');
-      const projectsDirPath = path.join(rootDir, 'projects');
+export type AiMiddlewareHandler = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  next: () => void
+) => Promise<void>;
 
-      const initialEnv = loadEnv(server.config.mode, rootDir, '');
-      const runtimeEnv = {
-        GEMINI_API_KEY: initialEnv.GEMINI_API_KEY || process.env.GEMINI_API_KEY || '',
-        GITHUB_TOKEN: initialEnv.GITHUB_TOKEN || process.env.GITHUB_TOKEN || '',
-        GROQ_API_KEY: initialEnv.GROQ_API_KEY || process.env.GROQ_API_KEY || '',
-        OPENROUTER_API_KEY:
-          initialEnv.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY || '',
-        NVIDIA_API_KEY:
-          initialEnv.NVIDIA_API_KEY || process.env.NVIDIA_API_KEY || '',
-        MISTRAL_API_KEY:
-          initialEnv.MISTRAL_API_KEY || process.env.MISTRAL_API_KEY || '',
-        CLOUDFLARE_ACCOUNT_ID:
-          initialEnv.CLOUDFLARE_ACCOUNT_ID ||
-          process.env.CLOUDFLARE_ACCOUNT_ID ||
-          '',
-        CLOUDFLARE_API_TOKEN:
-          initialEnv.CLOUDFLARE_API_TOKEN ||
-          process.env.CLOUDFLARE_API_TOKEN ||
-          '',
-        OLLAMA_BASE_URL:
-          initialEnv.OLLAMA_BASE_URL ||
-          process.env.OLLAMA_BASE_URL ||
-          'http://localhost:11434',
-        OLLAMA_MODEL:
-          initialEnv.OLLAMA_MODEL || process.env.OLLAMA_MODEL || 'qwen2.5',
-      };
+export function createAiOfficeHandler(rootDir: string = process.cwd()): AiMiddlewareHandler {
+  const envFilePath = path.join(rootDir, '.env');
+  const logsDirPath = path.join(rootDir, 'logs');
+  const projectsDirPath = path.join(rootDir, 'projects');
 
-      server.middlewares.use(async (req, res, next) => {
-        // Serve generated project demos directly at /projects/<folder>/<file>
-        if (req.url?.startsWith('/projects/') && req.method === 'GET') {
-          try {
-            const cleanUrlPath = decodeURIComponent(req.url.split('?')[0]).replace(
-              /^\/projects\//,
-              ''
-            );
-            if (!cleanUrlPath || cleanUrlPath.includes('..')) {
-              res.statusCode = 400;
-              return res.end('Invalid path');
-            }
-            const resolved = path.resolve(projectsDirPath, cleanUrlPath);
-            if (
-              !resolved.startsWith(path.resolve(projectsDirPath)) ||
-              !fs.existsSync(resolved) ||
-              fs.statSync(resolved).isDirectory()
-            ) {
-              res.statusCode = 404;
-              return res.end('Project file not found');
-            }
-            res.statusCode = 200;
-            res.setHeader('Content-Type', guessMimeByExt(resolved));
-            return res.end(fs.readFileSync(resolved));
-          } catch {
-            res.statusCode = 500;
-            return res.end('Failed to serve project file');
-          }
+  const initialEnv = loadDotEnvSync(envFilePath);
+  const runtimeEnv = {
+    APP_ACCESS_PIN:
+      (process.env.APP_ACCESS_PIN || initialEnv.APP_ACCESS_PIN || '').trim(),
+    GEMINI_API_KEY:
+      process.env.GEMINI_API_KEY || initialEnv.GEMINI_API_KEY || '',
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN || initialEnv.GITHUB_TOKEN || '',
+    GROQ_API_KEY: process.env.GROQ_API_KEY || initialEnv.GROQ_API_KEY || '',
+    OPENROUTER_API_KEY:
+      process.env.OPENROUTER_API_KEY || initialEnv.OPENROUTER_API_KEY || '',
+    NVIDIA_API_KEY:
+      process.env.NVIDIA_API_KEY || initialEnv.NVIDIA_API_KEY || '',
+    MISTRAL_API_KEY:
+      process.env.MISTRAL_API_KEY || initialEnv.MISTRAL_API_KEY || '',
+    CLOUDFLARE_ACCOUNT_ID:
+      process.env.CLOUDFLARE_ACCOUNT_ID ||
+      initialEnv.CLOUDFLARE_ACCOUNT_ID ||
+      '',
+    CLOUDFLARE_API_TOKEN:
+      process.env.CLOUDFLARE_API_TOKEN ||
+      initialEnv.CLOUDFLARE_API_TOKEN ||
+      '',
+    OLLAMA_BASE_URL:
+      process.env.OLLAMA_BASE_URL ||
+      initialEnv.OLLAMA_BASE_URL ||
+      'http://localhost:11434',
+    OLLAMA_MODEL:
+      process.env.OLLAMA_MODEL || initialEnv.OLLAMA_MODEL || 'qwen2.5',
+  };
+
+  const getCurrentAccessPin = (): string => {
+    const diskEnv = loadDotEnvSync(envFilePath);
+    if (Object.prototype.hasOwnProperty.call(diskEnv, 'APP_ACCESS_PIN')) {
+      return (diskEnv.APP_ACCESS_PIN || '').trim();
+    }
+    return (process.env.APP_ACCESS_PIN || '').trim();
+  };
+
+  const isRevealPinExact = (req: IncomingMessage): boolean => {
+    const activePin = getCurrentAccessPin();
+    if (!activePin) return false;
+    const rawHeader = req.headers['x-reveal-pin'];
+    const supplied = Array.isArray(rawHeader)
+      ? rawHeader[0] || ''
+      : rawHeader || '';
+    if (!supplied) return false;
+    return constantTimeEquals(supplied, activePin);
+  };
+
+  return async (req, res, next) => {
+    // Serve generated project demos directly at /projects/<folder>/<file>
+    if (req.url?.startsWith('/projects/') && req.method === 'GET') {
+      try {
+        const cleanUrlPath = decodeURIComponent(req.url.split('?')[0]).replace(
+          /^\/projects\//,
+          ''
+        );
+        if (!cleanUrlPath || cleanUrlPath.includes('..')) {
+          res.statusCode = 400;
+          res.end('Invalid path');
+          return;
         }
-
-        if (!req.url?.startsWith('/api/')) {
-          return next();
+        const resolved = path.resolve(projectsDirPath, cleanUrlPath);
+        if (
+          !resolved.startsWith(path.resolve(projectsDirPath)) ||
+          !fs.existsSync(resolved) ||
+          fs.statSync(resolved).isDirectory()
+        ) {
+          res.statusCode = 404;
+          res.end('Project file not found');
+          return;
         }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', guessMimeByExt(resolved));
+        res.end(fs.readFileSync(resolved));
+        return;
+      } catch {
+        res.statusCode = 500;
+        res.end('Failed to serve project file');
+        return;
+      }
+    }
 
-        if (req.url === '/api/config-status' && req.method === 'GET') {
+    if (!req.url?.startsWith('/api/')) {
+      return next();
+    }
+
+    // Auth endpoints (PIN is only required for viewing/exporting API keys, not blocking app access)
+    if (req.url === '/api/auth/status' && req.method === 'GET') {
+      const pinEnabled = Boolean(getCurrentAccessPin());
+      return sendJson(res, 200, {
+        pinEnabled,
+        authenticated: true,
+        keyRevealRequiresPin: pinEnabled,
+      });
+    }
+
+    if (req.url === '/api/auth/verify' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody<{ pin?: string }>(req);
+        const activePin = getCurrentAccessPin();
+        if (!activePin) {
           return sendJson(res, 200, {
-            hasEnvGeminiKey: Boolean(runtimeEnv.GEMINI_API_KEY.trim()),
-            hasEnvGithubToken: Boolean(runtimeEnv.GITHUB_TOKEN.trim()),
-            hasEnvGroqKey: Boolean(runtimeEnv.GROQ_API_KEY.trim()),
-            hasEnvOpenRouterKey: Boolean(runtimeEnv.OPENROUTER_API_KEY.trim()),
-            hasEnvNvidiaKey: Boolean(runtimeEnv.NVIDIA_API_KEY.trim()),
-            hasEnvMistralKey: Boolean(runtimeEnv.MISTRAL_API_KEY.trim()),
-            hasEnvCloudflareKey: Boolean(
-              runtimeEnv.CLOUDFLARE_ACCOUNT_ID.trim() &&
-                runtimeEnv.CLOUDFLARE_API_TOKEN.trim()
-            ),
-            cloudflareAccountId: runtimeEnv.CLOUDFLARE_ACCOUNT_ID,
-            ollamaUrl: runtimeEnv.OLLAMA_BASE_URL,
-            ollamaModel: runtimeEnv.OLLAMA_MODEL,
-            envFileExists: fs.existsSync(envFilePath),
+            ok: false,
+            pinEnabled: false,
+            error:
+              'Chưa thiết lập APP_ACCESS_PIN trong file .env trên máy chủ.',
           });
         }
-
-        if (req.url === '/api/export-env-keys' && req.method === 'GET') {
-          return sendJson(res, 200, {
-            openRouterApiKey: runtimeEnv.OPENROUTER_API_KEY,
-            groqApiKey: runtimeEnv.GROQ_API_KEY,
-            geminiApiKey: runtimeEnv.GEMINI_API_KEY,
-            nvidiaApiKey: runtimeEnv.NVIDIA_API_KEY,
-            mistralApiKey: runtimeEnv.MISTRAL_API_KEY,
-            cloudflareAccountId: runtimeEnv.CLOUDFLARE_ACCOUNT_ID,
-            cloudflareApiToken: runtimeEnv.CLOUDFLARE_API_TOKEN,
-            ollamaUrl: runtimeEnv.OLLAMA_BASE_URL,
-            ollamaModel: runtimeEnv.OLLAMA_MODEL,
+        const supplied = (body.pin || '').trim();
+        if (!supplied || !constantTimeEquals(supplied, activePin)) {
+          return sendJson(res, 401, {
+            ok: false,
+            pinEnabled: true,
+            error: 'Mã PIN không đúng! Vui lòng kiểm tra lại APP_ACCESS_PIN trong file .env.',
           });
         }
+        return sendJson(res, 200, {
+          ok: true,
+          pinEnabled: true,
+          token: makePinSessionToken(activePin),
+        });
+      } catch (err: unknown) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: formatError(err),
+        });
+      }
+    }
 
-        if (req.url === '/api/save-env' && req.method === 'POST') {
-          try {
-            const body = await readJsonBody<SaveEnvPayload>(req);
-            if (body.geminiApiKey !== undefined) {
-              runtimeEnv.GEMINI_API_KEY = escapeEnvValue(body.geminiApiKey);
-            }
-            if (body.githubToken !== undefined) {
-              runtimeEnv.GITHUB_TOKEN = escapeEnvValue(body.githubToken);
-            }
-            if (body.groqApiKey !== undefined) {
-              runtimeEnv.GROQ_API_KEY = escapeEnvValue(body.groqApiKey);
-            }
-            if (body.openRouterApiKey !== undefined) {
-              runtimeEnv.OPENROUTER_API_KEY = escapeEnvValue(body.openRouterApiKey);
-            }
-            if (body.nvidiaApiKey !== undefined) {
-              runtimeEnv.NVIDIA_API_KEY = escapeEnvValue(body.nvidiaApiKey);
-            }
-            if (body.mistralApiKey !== undefined) {
-              runtimeEnv.MISTRAL_API_KEY = escapeEnvValue(body.mistralApiKey);
-            }
-            if (body.cloudflareAccountId !== undefined) {
-              runtimeEnv.CLOUDFLARE_ACCOUNT_ID = escapeEnvValue(
-                body.cloudflareAccountId
-              );
-            }
-            if (body.cloudflareApiToken !== undefined) {
-              runtimeEnv.CLOUDFLARE_API_TOKEN = escapeEnvValue(
-                body.cloudflareApiToken
-              );
-            }
-            if (body.ollamaUrl !== undefined && body.ollamaUrl.trim()) {
-              runtimeEnv.OLLAMA_BASE_URL = escapeEnvValue(body.ollamaUrl);
-            }
-            if (body.ollamaModel !== undefined && body.ollamaModel.trim()) {
-              runtimeEnv.OLLAMA_MODEL = escapeEnvValue(body.ollamaModel);
-            }
+    if (req.url === '/api/config-status' && req.method === 'GET') {
+      return sendJson(res, 200, {
+        pinEnabled: Boolean(getCurrentAccessPin()),
+        hasEnvGeminiKey: Boolean(runtimeEnv.GEMINI_API_KEY.trim()),
+        hasEnvGithubToken: Boolean(runtimeEnv.GITHUB_TOKEN.trim()),
+        hasEnvGroqKey: Boolean(runtimeEnv.GROQ_API_KEY.trim()),
+        hasEnvOpenRouterKey: Boolean(runtimeEnv.OPENROUTER_API_KEY.trim()),
+        hasEnvNvidiaKey: Boolean(runtimeEnv.NVIDIA_API_KEY.trim()),
+        hasEnvMistralKey: Boolean(runtimeEnv.MISTRAL_API_KEY.trim()),
+        hasEnvCloudflareKey: Boolean(
+          runtimeEnv.CLOUDFLARE_ACCOUNT_ID.trim() &&
+            runtimeEnv.CLOUDFLARE_API_TOKEN.trim()
+        ),
+        cloudflareAccountId: runtimeEnv.CLOUDFLARE_ACCOUNT_ID,
+        ollamaUrl: runtimeEnv.OLLAMA_BASE_URL,
+        ollamaModel: runtimeEnv.OLLAMA_MODEL,
+        envFileExists: fs.existsSync(envFilePath),
+      });
+    }
 
-            const envContent = [
-              '# File .env luu cuc bo cho BIDV AI Command Office (khong commit len Git)',
-              `OPENROUTER_API_KEY=${runtimeEnv.OPENROUTER_API_KEY}`,
-              `GROQ_API_KEY=${runtimeEnv.GROQ_API_KEY}`,
-              `GEMINI_API_KEY=${runtimeEnv.GEMINI_API_KEY}`,
-              `NVIDIA_API_KEY=${runtimeEnv.NVIDIA_API_KEY}`,
-              `MISTRAL_API_KEY=${runtimeEnv.MISTRAL_API_KEY}`,
-              `CLOUDFLARE_ACCOUNT_ID=${runtimeEnv.CLOUDFLARE_ACCOUNT_ID}`,
-              `CLOUDFLARE_API_TOKEN=${runtimeEnv.CLOUDFLARE_API_TOKEN}`,
-              `OLLAMA_BASE_URL=${runtimeEnv.OLLAMA_BASE_URL}`,
-              `OLLAMA_MODEL=${runtimeEnv.OLLAMA_MODEL}`,
-              '',
-            ].join('\n');
+    if (req.url === '/api/export-env-keys' && req.method === 'GET') {
+      if (!getCurrentAccessPin()) {
+        return sendJson(res, 403, {
+          error:
+            'Chưa đặt APP_ACCESS_PIN trong file .env trên máy chủ nên hệ thống khóa chức năng xem/xuất khóa bí mật!',
+        });
+      }
+      if (!isRevealPinExact(req)) {
+        return sendJson(res, 403, {
+          error: 'Yêu cầu nhập đúng APP_ACCESS_PIN để xem hoặc xuất khóa bí mật.',
+        });
+      }
+      return sendJson(res, 200, {
+        openRouterApiKey: runtimeEnv.OPENROUTER_API_KEY,
+        groqApiKey: runtimeEnv.GROQ_API_KEY,
+        geminiApiKey: runtimeEnv.GEMINI_API_KEY,
+        nvidiaApiKey: runtimeEnv.NVIDIA_API_KEY,
+        cloudflareAccountId: runtimeEnv.CLOUDFLARE_ACCOUNT_ID,
+        cloudflareApiToken: runtimeEnv.CLOUDFLARE_API_TOKEN,
+        ollamaUrl: runtimeEnv.OLLAMA_BASE_URL,
+        ollamaModel: runtimeEnv.OLLAMA_MODEL,
+      });
+    }
 
-            fs.writeFileSync(envFilePath, envContent, 'utf-8');
+    if (req.url === '/api/save-env' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody<SaveEnvPayload>(req);
+        // Always read APP_ACCESS_PIN directly from .env on server (cannot be changed via UI)
+        const activePin = getCurrentAccessPin();
+        runtimeEnv.APP_ACCESS_PIN = activePin;
 
-            return sendJson(res, 200, {
-              saved: true,
-              envPath: '.env',
-              hasEnvGeminiKey: Boolean(runtimeEnv.GEMINI_API_KEY),
-              hasEnvGithubToken: Boolean(runtimeEnv.GITHUB_TOKEN),
-              hasEnvGroqKey: Boolean(runtimeEnv.GROQ_API_KEY),
-              hasEnvOpenRouterKey: Boolean(runtimeEnv.OPENROUTER_API_KEY),
-              hasEnvNvidiaKey: Boolean(runtimeEnv.NVIDIA_API_KEY),
-              hasEnvMistralKey: Boolean(runtimeEnv.MISTRAL_API_KEY),
-              hasEnvCloudflareKey: Boolean(
-                runtimeEnv.CLOUDFLARE_ACCOUNT_ID &&
-                  runtimeEnv.CLOUDFLARE_API_TOKEN
-              ),
-            });
-          } catch (err: unknown) {
-            return sendJson(res, 500, {
-              error: `Không thể ghi file .env: ${formatError(err)}`,
-            });
-          }
+        if (body.geminiApiKey !== undefined) {
+          runtimeEnv.GEMINI_API_KEY = escapeEnvValue(body.geminiApiKey);
         }
+        if (body.githubToken !== undefined) {
+          runtimeEnv.GITHUB_TOKEN = escapeEnvValue(body.githubToken);
+        }
+        if (body.groqApiKey !== undefined) {
+          runtimeEnv.GROQ_API_KEY = escapeEnvValue(body.groqApiKey);
+        }
+        if (body.openRouterApiKey !== undefined) {
+          runtimeEnv.OPENROUTER_API_KEY = escapeEnvValue(body.openRouterApiKey);
+        }
+        if (body.nvidiaApiKey !== undefined) {
+          runtimeEnv.NVIDIA_API_KEY = escapeEnvValue(body.nvidiaApiKey);
+        }
+        if (body.mistralApiKey !== undefined) {
+          runtimeEnv.MISTRAL_API_KEY = escapeEnvValue(body.mistralApiKey);
+        }
+        if (body.cloudflareAccountId !== undefined) {
+          runtimeEnv.CLOUDFLARE_ACCOUNT_ID = escapeEnvValue(
+            body.cloudflareAccountId
+          );
+        }
+        if (body.cloudflareApiToken !== undefined) {
+          runtimeEnv.CLOUDFLARE_API_TOKEN = escapeEnvValue(
+            body.cloudflareApiToken
+          );
+        }
+        if (body.ollamaUrl !== undefined && body.ollamaUrl.trim()) {
+          runtimeEnv.OLLAMA_BASE_URL = escapeEnvValue(body.ollamaUrl);
+        }
+        if (body.ollamaModel !== undefined && body.ollamaModel.trim()) {
+          runtimeEnv.OLLAMA_MODEL = escapeEnvValue(body.ollamaModel);
+        }
+
+        const envContent = [
+          '# File .env luu cuc bo cho BIDV AI Command Office (khong commit len Git)',
+          `APP_ACCESS_PIN=${activePin}`,
+          `OPENROUTER_API_KEY=${runtimeEnv.OPENROUTER_API_KEY}`,
+          `GROQ_API_KEY=${runtimeEnv.GROQ_API_KEY}`,
+          `GEMINI_API_KEY=${runtimeEnv.GEMINI_API_KEY}`,
+          `NVIDIA_API_KEY=${runtimeEnv.NVIDIA_API_KEY}`,
+          `CLOUDFLARE_ACCOUNT_ID=${runtimeEnv.CLOUDFLARE_ACCOUNT_ID}`,
+          `CLOUDFLARE_API_TOKEN=${runtimeEnv.CLOUDFLARE_API_TOKEN}`,
+          `OLLAMA_BASE_URL=${runtimeEnv.OLLAMA_BASE_URL}`,
+          `OLLAMA_MODEL=${runtimeEnv.OLLAMA_MODEL}`,
+          '',
+        ].join('\n');
+
+        fs.writeFileSync(envFilePath, envContent, 'utf-8');
+
+        return sendJson(res, 200, {
+          saved: true,
+          envPath: '.env',
+          pinEnabled: Boolean(activePin),
+          hasEnvGeminiKey: Boolean(runtimeEnv.GEMINI_API_KEY),
+          hasEnvGithubToken: Boolean(runtimeEnv.GITHUB_TOKEN),
+          hasEnvGroqKey: Boolean(runtimeEnv.GROQ_API_KEY),
+          hasEnvOpenRouterKey: Boolean(runtimeEnv.OPENROUTER_API_KEY),
+          hasEnvNvidiaKey: Boolean(runtimeEnv.NVIDIA_API_KEY),
+          hasEnvMistralKey: false,
+          hasEnvCloudflareKey: Boolean(
+            runtimeEnv.CLOUDFLARE_ACCOUNT_ID &&
+              runtimeEnv.CLOUDFLARE_API_TOKEN
+          ),
+        });
+      } catch (err: unknown) {
+        return sendJson(res, 500, {
+          error: `Không thể ghi file .env: ${formatError(err)}`,
+        });
+      }
+    }
 
         const dispatchToProvider = async (params: {
           modelLabel: string;
@@ -934,6 +1087,7 @@ export function aiOfficeApiPlugin(): Plugin {
           resolvedModel: string;
           text: string;
           imageDataUrl?: string;
+          videoUrl?: string;
           mimeType?: string;
           usage: UsageMeta;
         }> => {
@@ -944,6 +1098,9 @@ export function aiOfficeApiPlugin(): Plugin {
           );
           const pdfAttachments = (attachments ?? []).filter(
             (a) => a.kind === 'pdf' && a.base64
+          );
+          const videoAttachments = (attachments ?? []).filter(
+            (a) => a.kind === 'video' && (a.base64 || a.dataUrl)
           );
 
           // Append text attachments to the last user message so all providers receive text/code files
@@ -985,6 +1142,8 @@ export function aiOfficeApiPlugin(): Plugin {
                 body: JSON.stringify({
                   model: modelName,
                   stream: false,
+                  // Ollama mặc định chỉ 2048–4096 token ngữ cảnh → cắt mất lệnh hệ thống khi đầu vào dài
+                  options: { num_ctx: 8192 },
                   messages: buildOllamaMessages(includeImages),
                 }),
               });
@@ -1106,7 +1265,10 @@ export function aiOfficeApiPlugin(): Plugin {
           const primaryModel =
             GEMINI_MODEL_ID_MAP[modelLabel] || 'gemini-3.5-flash-lite';
           const isImageGen = GEMINI_IMAGE_MODELS.has(primaryModel);
-          const candidateModels = isImageGen
+          const isVideoGen = GEMINI_VIDEO_MODELS.has(primaryModel);
+          const candidateModels = isVideoGen
+            ? [primaryModel]
+            : isImageGen
             ? [
                 primaryModel,
                 ...GEMINI_IMAGE_FALLBACK_ORDER.filter((m) => m !== primaryModel),
@@ -1117,7 +1279,10 @@ export function aiOfficeApiPlugin(): Plugin {
               ];
 
           const { GoogleGenAI } = await import('@google/genai');
-          const client = new GoogleGenAI({ apiKey: effectiveKey });
+          const client = new GoogleGenAI({
+            apiKey: effectiveKey,
+            apiVersion: 'v1beta',
+          });
 
           const inputText =
             messages.length === 1
@@ -1129,6 +1294,230 @@ export function aiOfficeApiPlugin(): Plugin {
                       : `${params.fallbackTranscriptLabel || 'Trợ lý'}: ${m.content}`
                   )
                   .join('\n\n');
+
+          // Dedicated Gemini Omni 1.2 Flash Video Generation / Video-to-Animation flow
+          if (isVideoGen) {
+            try {
+              const uploadedVideoBlocks: Array<{
+                type: 'video';
+                uri: string;
+                mime_type: string;
+              }> = [];
+
+              for (const vid of videoAttachments.slice(0, 3)) {
+                const rawB64 =
+                  vid.base64 ||
+                  (vid.dataUrl?.includes(',') ? vid.dataUrl.split(',')[1] : '');
+                if (!rawB64) continue;
+                const ext = path.extname(vid.name) || '.mp4';
+                const tmpPath = path.join(
+                  os.tmpdir(),
+                  `omni_upload_${Date.now()}_${Math.random().toString(36).slice(2, 6)}${ext}`
+                );
+                try {
+                  fs.writeFileSync(tmpPath, Buffer.from(rawB64, 'base64'));
+                  let uploaded = await client.files.upload({
+                    file: tmpPath,
+                    config: { mimeType: vid.mimeType || 'video/mp4' },
+                  });
+                  let polls = 0;
+                  while (uploaded.state === 'PROCESSING' && polls < 30) {
+                    await new Promise((r) => setTimeout(r, 4000));
+                    uploaded = await client.files.get({
+                      name: uploaded.name || '',
+                    });
+                    polls += 1;
+                  }
+                  if (uploaded.state === 'FAILED') {
+                    throw new Error(
+                      `Gemini Files API xử lý video "${vid.name}" thất bại.`
+                    );
+                  }
+                  if (uploaded.uri) {
+                    uploadedVideoBlocks.push({
+                      type: 'video',
+                      uri: uploaded.uri,
+                      mime_type: vid.mimeType || 'video/mp4',
+                    });
+                  }
+                } finally {
+                  if (fs.existsSync(tmpPath)) {
+                    try {
+                      fs.unlinkSync(tmpPath);
+                    } catch {
+                      // ignore cleanup error
+                    }
+                  }
+                }
+              }
+
+              const omniBlocks: Array<
+                | { type: 'video'; uri: string; mime_type: string }
+                | { type: 'image'; data: string; mime_type: string }
+                | { type: 'text'; text: string }
+              > = [
+                ...uploadedVideoBlocks,
+                ...imageAttachments.slice(0, 6).map((img) => ({
+                  type: 'image' as const,
+                  data: img.base64 || (img.dataUrl?.split(',')[1] ?? ''),
+                  mime_type: img.mimeType || 'image/png',
+                })),
+                { type: 'text', text: inputText },
+              ];
+
+              const omniInput =
+                uploadedVideoBlocks.length > 0 || imageAttachments.length > 0
+                  ? [{ type: 'user_input' as const, content: omniBlocks }]
+                  : inputText;
+
+              let interaction: any = null;
+              let usedVideoModel = primaryModel;
+              const videoCandidates = [
+                primaryModel,
+                ...GEMINI_VIDEO_FALLBACK_ORDER.filter((m) => m !== primaryModel),
+              ];
+
+              let lastVideoErr: unknown = null;
+              for (const vModel of videoCandidates) {
+                try {
+                  interaction = await client.interactions.create({
+                    model: vModel,
+                    input: omniInput,
+                  });
+                  usedVideoModel = vModel;
+                  lastVideoErr = null;
+                  break;
+                } catch (vErr) {
+                  lastVideoErr = vErr;
+                  console.warn(
+                    `[Video-Bot] Video API error with ${vModel}:`,
+                    vErr instanceof Error ? vErr.message : String(vErr)
+                  );
+                }
+              }
+
+              if (!interaction && lastVideoErr) {
+                throw lastVideoErr;
+              }
+
+              let videoBase64: string | undefined =
+                interaction?.output_video?.data || undefined;
+              let videoMimeType: string =
+                interaction?.output_video?.mime_type || 'video/mp4';
+
+              if (!videoBase64) {
+                const steps = (interaction as unknown as {
+                  steps?: Array<{
+                    content?: Array<{
+                      type?: string;
+                      data?: string;
+                      mime_type?: string;
+                    }>;
+                  }>;
+                })?.steps;
+                if (Array.isArray(steps)) {
+                  for (const step of steps) {
+                    const vidBlock = step.content?.find(
+                      (c: any) => c.type === 'video' && c.data
+                    );
+                    if (vidBlock?.data) {
+                      videoBase64 = vidBlock.data;
+                      videoMimeType = vidBlock.mime_type || 'video/mp4';
+                      break;
+                    }
+                  }
+                }
+              }
+
+              let videoUrl: string | undefined;
+              if (videoBase64) {
+                const omniDir = path.join(projectsDirPath, 'omni-videos');
+                fs.mkdirSync(omniDir, { recursive: true });
+                const outFileName = `omni_${formatDateTimeFileTag()}.mp4`;
+                fs.writeFileSync(
+                  path.join(omniDir, outFileName),
+                  Buffer.from(videoBase64, 'base64')
+                );
+                videoUrl = `/projects/omni-videos/${encodeURIComponent(outFileName)}`;
+              }
+
+              const outText = videoUrl
+                ? `🎬 Đã tạo/chuyển thể video thành công bằng **${usedVideoModel}**!\n- Tệp lưu cục bộ: \`projects/omni-videos/${path.basename(videoUrl)}\`\n- Xem trực tiếp bên dưới hoặc nhấn **"Tải video .mp4"** để lưu về máy.`
+                : interaction?.output_text?.trim() ||
+                  `⚠️ ${usedVideoModel} hoàn tất nhưng không trả về luồng video (có thể do giới hạn vùng/tài khoản chưa mở Video Editing hoặc nội dung bị bộ lọc an toàn chặn).`;
+
+              const rawUsage = interaction?.usage as
+                | {
+                    total_input_tokens?: number;
+                    total_output_tokens?: number;
+                    total_tokens?: number;
+                  }
+                | undefined;
+              const inTok =
+                rawUsage?.total_input_tokens ?? estimateTokens(inputText);
+              const outTok =
+                rawUsage?.total_output_tokens ?? estimateTokens(outText);
+              return {
+                provider: 'Google Gemini',
+                resolvedModel: usedVideoModel,
+                text: outText,
+                videoUrl,
+                mimeType: videoMimeType,
+                usage: {
+                  provider: 'Google Gemini',
+                  providerGroup: 'gemini',
+                  model: usedVideoModel,
+                  inputTokens: inTok,
+                  outputTokens: outTok,
+                  totalTokens: rawUsage?.total_tokens ?? inTok + outTok,
+                },
+              };
+            } catch (videoError: unknown) {
+              const errMsg =
+                videoError instanceof Error
+                  ? videoError.message
+                  : String(videoError);
+              console.warn(
+                '[Video-Bot Fallback] Video model unavailable, falling back to script generation:',
+                errMsg
+              );
+
+              // Graceful fallback to text storyboard generation with gemini-4-neon / gemini-3.5-flash-lite
+              for (const fallbackModel of GEMINI_FALLBACK_ORDER) {
+                try {
+                  const fallbackInteraction = await client.interactions.create({
+                    model: fallbackModel,
+                    system_instruction:
+                      (systemInstruction || '') +
+                      '\n[CHÚ Ý: Mô hình tạo video trực tiếp không khả dụng hoặc bị giới hạn API/vùng. Hãy xuất bản kịch bản phân cảnh video (Storyboard), góc máy, lời thoại, thời lượng từng giây và chi tiết prompt để người dùng có thể sử dụng ngay mà không bị gián đoạn công việc.]',
+                    input: inputText,
+                  });
+                  const fallbackText =
+                    `> ⚠️ **Thông báo tự động xử lý:** Mô hình tạo video trực tiếp (*${primaryModel}*) chưa được cấp phép hoặc gặp lỗi trên API key này (${errMsg.slice(0, 150)}...).\n` +
+                    `> Robot đã tự động chuyển giao và hoàn thiện toàn bộ **Kịch bản phân cảnh Video, Lời thoại & Prompt chi tiết** dưới đây:\n\n` +
+                    (fallbackInteraction.output_text?.trim() ||
+                      'Đã hoàn tất kịch bản phân cảnh video.');
+                  return {
+                    provider: 'Google Gemini',
+                    resolvedModel: `${fallbackModel} (Video-Script Fallback)`,
+                    text: fallbackText,
+                    usage: {
+                      provider: 'Google Gemini',
+                      providerGroup: 'gemini',
+                      model: fallbackModel,
+                      inputTokens: estimateTokens(inputText),
+                      outputTokens: estimateTokens(fallbackText),
+                      totalTokens:
+                        estimateTokens(inputText) + estimateTokens(fallbackText),
+                    },
+                  };
+                } catch {
+                  // try next fallback model
+                }
+              }
+              throw videoError;
+            }
+          }
 
           // Build v1 Interactions API UserInputStep when image/PDF attachments are present
           const hasBinaryMedia =
@@ -1313,9 +1702,43 @@ export function aiOfficeApiPlugin(): Plugin {
           try {
             const body = await readJsonBody<AgentRunPayload>(req);
             const isHtmlOutput = /\.html?$/i.test(body.outputFile || '');
-            const isImageModel = GEMINI_IMAGE_MODELS.has(
-              GEMINI_MODEL_ID_MAP[body.modelLabel] || ''
+            const isImageOutput = /\.(png|jpg|jpeg|webp)$/i.test(
+              body.outputFile || ''
             );
+            const isVideoOutput = /\.(mp4|webm|mov)$/i.test(
+              body.outputFile || ''
+            );
+
+            // Auto-align media model when outputFile is .mp4 or .png/.jpg
+            let effectiveModelLabel = body.modelLabel;
+            const mappedModelId = GEMINI_MODEL_ID_MAP[effectiveModelLabel] || '';
+            const hasGeminiForMedia = Boolean(
+              (body.apiKey || '').trim() || runtimeEnv.GEMINI_API_KEY.trim()
+            );
+
+            if (isVideoOutput && !GEMINI_VIDEO_MODELS.has(mappedModelId)) {
+              if (hasGeminiForMedia) {
+                effectiveModelLabel =
+                  'Gemini Omni 1.2 Flash (Video / Hoạt họa)';
+              } else {
+                return sendJson(res, 400, {
+                  error: `Tệp đầu ra "${body.outputFile}" là định dạng Video (.mp4), yêu cầu cấu hình Google Gemini API Key trong .env và dùng model "Gemini Omni 1.2 Flash (Video / Hoạt họa)".`,
+                });
+              }
+            } else if (isImageOutput && !GEMINI_IMAGE_MODELS.has(mappedModelId)) {
+              if (hasGeminiForMedia) {
+                effectiveModelLabel = 'Gemini Nano Banana 2.1 (Tạo Ảnh)';
+              } else {
+                return sendJson(res, 400, {
+                  error: `Tệp đầu ra "${body.outputFile}" là định dạng Ảnh (.png/.jpg), yêu cầu cấu hình Google Gemini API Key trong .env và dùng model "Gemini Nano Banana 2.1 (Tạo Ảnh)".`,
+                });
+              }
+            }
+
+            const finalMappedId = GEMINI_MODEL_ID_MAP[effectiveModelLabel] || '';
+            const isImageModel = GEMINI_IMAGE_MODELS.has(finalMappedId);
+            const isVideoModel = GEMINI_VIDEO_MODELS.has(finalMappedId);
+            const currentDateCtx = getCurrentDateContext();
 
             const lowerOutFile = (body.outputFile || '').toLowerCase();
             const isNetOpsGovernance =
@@ -1341,20 +1764,27 @@ export function aiOfficeApiPlugin(): Plugin {
                   .join('\n')
               : '';
 
-            const systemInstruction = isImageModel
+            const systemInstruction = isVideoModel
+              ? `Generate a smooth, high-quality, visually clear video clip fulfilling the user's request as "${body.agentName}" (${body.agentRole}). Focus: ${body.agentNote}.`
+              : isImageModel
               ? `Create a high-quality, visually clear image fulfilling the user's request as "${body.agentName}" (${body.agentRole}). Task focus: ${body.agentNote}.`
               : [
                   `Bạn là chuyên viên AI "${body.agentName}" với vai trò "${body.agentRole}" trong hệ thống AI Command Office (BIDV TTCNTT).`,
+                  currentDateCtx,
                   `Nhiệm vụ chuyên môn của bước này: ${body.agentNote}`,
+                  'TIÊU CHUẨN CHẤT LƯỢNG BẮT BUỘC:',
+                  '- Đi thẳng vào giải quyết chính xác yêu cầu người điều phối và dữ liệu/tệp đính kèm thực tế; không viết lời mở đầu xã giao hay lý thuyết chung chung.',
+                  '- Tuyệt đối không bịa đặt số liệu, IP, tên thiết bị hay kết quả chưa có; nếu thiếu dữ liệu hãy ghi rõ "[Cần bổ sung: ...]".',
+                  '- Kế thừa nhất quán kết quả từ các bước trước (nếu có) nhưng KHÔNG chép lại/tóm tắt lại nội dung đó; chỉ viết phần việc mới của bước này.',
                   governanceAddendum,
                   isHtmlOutput
-                    ? `Tệp đầu ra là "${body.outputFile}" (ứng dụng Web/Game HTML5 chạy trực tiếp trên trình duyệt). Hãy xuất TRỌN VẸN 1 tệp HTML hoàn chỉnh duy nhất bắt đầu bằng <!DOCTYPE html>, bao gồm đầy đủ CSS nội tuyến (layout đẹp, hiện đại, hiệu ứng thị giác, responsive, giống sát mẫu ảnh nếu có đính kèm) và JavaScript nội tuyến tương tác hoạt động thật (lọc, tìm kiếm, tab, click xem chi tiết, biểu đồ/canvas...). Không dùng placeholder sơ sài, xuất mã HTML thuần trực tiếp.`
-                    : `Hãy xuất nội dung trực tiếp cho tệp kết quả "${body.outputFile}" bằng tiếng Việt (kèm mã cấu hình/YAML/JSON/Markdown chuẩn kỹ thuật nếu phù hợp với định dạng file). Trình bày rõ ràng, súc tích, thực tế (khoảng 15-45 dòng).`,
+                    ? `Tệp đầu ra là "${body.outputFile}" (ứng dụng Web/Game HTML5 chạy trực tiếp trên trình duyệt). Hãy xuất TRỌN VẸN 1 tệp HTML hoàn chỉnh duy nhất bắt đầu bằng <!DOCTYPE html>, bao gồm đầy đủ CSS nội tuyến (layout đẹp, hiện đại, hiệu ứng thị giác, responsive, giống sát mẫu ảnh nếu có đính kèm) và JavaScript nội tuyến tương tác hoạt động thật (lọc, tìm kiếm, tab, click xem chi tiết, biểu đồ/canvas...). QUY TẮC CHỐNG NÚT GIẢ: Tuyệt đối KHÔNG dùng alert("Đã tải xuống...") giả lập hay thông báo thiếu thư viện; mọi nút Tải/Xuất dữ liệu bắt buộc dùng Blob + thẻ <a> tải file thật (.md/.txt/.csv/.json/.html) hoặc window.print() để xuất PDF; không tạo nút "Lưu video" giả nếu trang không chứa thẻ <video> thật.`
+                    : `Hãy xuất nội dung dùng được ngay cho tệp "${body.outputFile}" bằng tiếng Việt (mã cấu hình/script/YAML/JSON/CSV/Markdown đúng định dạng file). Súc tích: tối đa khoảng 60 dòng, ưu tiên bảng/danh sách hành động, không lời dẫn, không lặp ý.`,
                 ]
                   .filter(Boolean)
                   .join('\n');
 
-            const prevSliceLen = isHtmlOutput ? 4500 : 1200;
+            const prevSliceLen = isHtmlOutput ? 3500 : isVideoModel ? 1200 : 1800;
             const prevContext =
               body.previousOutputs && body.previousOutputs.length > 0
                 ? `\n\n--- KẾT QUẢ TỪ CÁC BƯỚC TRƯỚC ---\n${body.previousOutputs
@@ -1365,12 +1795,14 @@ export function aiOfficeApiPlugin(): Plugin {
                     .join('\n\n')}`
                 : '';
 
-            const userInput = isImageModel
+            const userInput = isVideoModel
+              ? `Create a polished video based on this brief:\n"${body.projectPrompt}"\nRole focus (${body.agentName}): ${body.agentNote}${prevContext}`
+              : isImageModel
               ? `Yêu cầu tạo hình ảnh:\n"${body.projectPrompt}"\nNhiệm vụ của bước (${body.agentName}): ${body.agentNote}${prevContext}`
               : `Yêu cầu chính từ người điều phối:\n"${body.projectPrompt}"${prevContext}\n\nHãy tạo nội dung hoàn chỉnh cho tệp "${body.outputFile}".`;
 
             const result = await dispatchToProvider({
-              modelLabel: body.modelLabel,
+              modelLabel: effectiveModelLabel,
               systemInstruction,
               messages: [{ role: 'user', content: userInput }],
               keys: body,
@@ -1378,12 +1810,30 @@ export function aiOfficeApiPlugin(): Plugin {
               fallbackTranscriptLabel: body.agentName,
             });
 
+            let finalContent = result.text || '';
+            if (isHtmlOutput && !result.imageDataUrl && !result.videoUrl) {
+              const fenced = finalContent.match(
+                /```(?:html)?\s*([\s\S]*?<\/html>)\s*```/i
+              );
+              const htmlStart = finalContent.search(/<!DOCTYPE html|<html[\s>]/i);
+              if (fenced) {
+                finalContent = fenced[1].trim();
+              } else if (htmlStart >= 0) {
+                finalContent = finalContent.slice(htmlStart).trim();
+              } else {
+                return sendJson(res, 422, {
+                  error: `Model "${body.modelLabel}" không trả về mã HTML (chỉ trả lời bằng văn bản) nên không lưu ${body.outputFile}. Hãy đổi bước này sang Gemini 4 Argon / Groq GPT-OSS 120B / NVIDIA Llama 3.3 70B, Khóa bước trước rồi bấm "Chạy riêng".`,
+                });
+              }
+            }
+
             return sendJson(res, 200, {
               provider: result.provider,
               resolvedModel: result.resolvedModel,
               content:
-                result.text || '# Model hoàn tất nhưng không trả về nội dung.',
+                finalContent || '# Model hoàn tất nhưng không trả về nội dung.',
               imageDataUrl: result.imageDataUrl,
+              videoUrl: result.videoUrl,
               mimeType: result.mimeType,
               usage: result.usage,
             });
@@ -1400,6 +1850,7 @@ export function aiOfficeApiPlugin(): Plugin {
             const body = await readJsonBody<AgentChatPayload>(req);
             const systemInstruction = [
               `Bạn là chuyên viên AI "${body.agentName}" (${body.agentRole}) thuộc trung tâm điều phối AI Command Office (BIDV TTCNTT).`,
+              getCurrentDateContext(),
               `Nhiệm vụ chuyên môn của bạn: ${body.agentNote}`,
               body.projectPrompt
                 ? `Ngữ cảnh dự án hiện tại: "${body.projectPrompt}".`
@@ -1428,6 +1879,7 @@ export function aiOfficeApiPlugin(): Plugin {
                 result.text ||
                 'Mình đã xử lý xong nhưng chưa có nội dung phản hồi.',
               imageDataUrl: result.imageDataUrl,
+              videoUrl: result.videoUrl,
               mimeType: result.mimeType,
               usage: result.usage,
             });
@@ -1527,13 +1979,17 @@ export function aiOfficeApiPlugin(): Plugin {
                 : `Hãy chia đúng ${Math.max(1, Math.min(6, Number(desired) || 2))} Robot AI.`;
 
             const systemInstruction = [
-              'Bạn là Giám đốc Điều phối AI (Project Orchestrator). Nhiệm vụ của bạn là phân tích yêu cầu của người dùng (và ảnh/tệp đính kèm nếu có) để thiết kế đội hình Robot AI ngắn gọn, tiết kiệm token nhất và BẮT BUỘC tạo ra sản phẩm chạy được ở bước cuối.',
+              'Bạn là Giám đốc Điều phối AI (Project Orchestrator). Nhiệm vụ của bạn là phân tích yêu cầu của người dùng (và ảnh/tệp đính kèm nếu có) để thiết kế đội hình Robot AI ngắn gọn, tiết kiệm token nhất và BẮT BUỘC chọn ĐÚNG định dạng tệp đầu ra ở bước cuối.',
+              getCurrentDateContext(),
               countRule,
               'QUY TẮC BẮT BUỘC:',
-              '1. Nếu yêu cầu liên quan tới thiết kế web, giao diện, dashboard, landing page, ứng dụng: bước CUỐI CÙNG bắt buộc xuất tệp "index.html" (HTML5+CSS+JS trọn vẹn 1 file chạy thử ngay được).',
-              '2. Nếu yêu cầu là tạo game: bước CUỐI CÙNG bắt buộc xuất tệp "game.html" (chơi được ngay trên trình duyệt).',
-              '3. Nếu chỉ tạo 1 Robot: Robot đó làm toàn bộ và xuất thẳng tệp kết quả cuối cùng.',
-              '4. CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ (không thêm markdown thừa ngoài JSON) theo đúng định dạng:',
+              '1. Nếu yêu cầu là tạo VIDEO / clip / hoạt họa: bước CUỐI (hoặc bước dựng video) BẮT BUỘC xuất tệp đuôi ".mp4" (ví dụ: "promo_video.mp4") — KHÔNG xuất "index.html" giả lập trang xem kịch bản thay cho video!',
+              '2. Nếu yêu cầu là tạo ẢNH bìa / poster / thumbnail / minh họa (kèm hoặc không kèm kịch bản): bước tạo hình BẮT BUỘC xuất tệp đuôi ".png" (ví dụ: "poster_cover.png") — KHÔNG thay thế bằng "index.html"!',
+              '3. Nếu yêu cầu liên quan tới thiết kế web, giao diện, dashboard, landing page, báo cáo tương tác: bước CUỐI CÙNG bắt buộc xuất tệp "index.html" (HTML5+CSS+JS trọn vẹn 1 file chạy thử ngay được).',
+              '4. Nếu yêu cầu là tạo game: bước CUỐI CÙNG bắt buộc xuất tệp "game.html" (chơi được ngay trên trình duyệt).',
+              '5. Nếu yêu cầu là xuất bảng số liệu Excel/CSV hoặc báo cáo văn bản thuần: chọn đúng đuôi ".csv", ".json" hoặc ".md".',
+              '6. Nếu chỉ tạo 1 Robot: Robot đó làm toàn bộ và xuất thẳng tệp kết quả cuối cùng.',
+              '7. CHỈ TRẢ VỀ JSON THUẦN HỢP LỆ (không thêm markdown thừa ngoài JSON) theo đúng định dạng:',
               '{"projectName":"Tên dự án ngắn gọn","reason":"Giải thích 1 câu ngắn vì sao chọn số lượng robot này để tiết kiệm token","agents":[{"name":"Ten-Robot","role":"Vai trò ngắn (2-4 từ)","note":"Mô tả nhiệm vụ tiếng Việt rõ ràng","outputFile":"ten_file.ext"}]}',
             ].join('\n');
 
@@ -1606,6 +2062,24 @@ export function aiOfficeApiPlugin(): Plugin {
               const safeBase =
                 path.basename(art.fileName || 'output.txt').replace(/[<>:"/\\|?*]/g, '_') ||
                 'output.txt';
+              if (art.videoUrl && art.videoUrl.startsWith('/projects/')) {
+                const relSrc = decodeURIComponent(
+                  art.videoUrl.split('?')[0].replace(/^\/projects\//, '')
+                );
+                const resolvedSrc = path.resolve(projectsDirPath, relSrc);
+                if (
+                  resolvedSrc.startsWith(path.resolve(projectsDirPath)) &&
+                  fs.existsSync(resolvedSrc) &&
+                  fs.statSync(resolvedSrc).isFile()
+                ) {
+                  const vidFileName = /\.(mp4|webm|mov)$/i.test(safeBase)
+                    ? safeBase
+                    : `${safeBase.replace(/\.[^.]+$/, '')}.mp4`;
+                  fs.copyFileSync(resolvedSrc, path.join(targetDir, vidFileName));
+                  savedFiles.push(vidFileName);
+                  continue;
+                }
+              }
               if (art.imageDataUrl && art.imageDataUrl.includes(',')) {
                 const ext = art.mimeType?.includes('jpeg')
                   ? '.jpg'
@@ -1628,12 +2102,13 @@ export function aiOfficeApiPlugin(): Plugin {
               }
             }
 
-            // Pick best main runnable demo file (prefer index.html -> game.html -> any .html -> image -> last file)
+            // Pick best main runnable demo file (prefer index.html -> game.html -> any .html -> video -> image -> last file)
             const htmlFiles = savedFiles.filter((f) => /\.html?$/i.test(f));
             const mainFile =
               htmlFiles.find((f) => /^index\.html?$/i.test(f)) ||
               htmlFiles.find((f) => /game\.html?$/i.test(f)) ||
               htmlFiles[htmlFiles.length - 1] ||
+              savedFiles.find((f) => /\.(mp4|webm|mov)$/i.test(f)) ||
               savedFiles.find((f) => /\.(png|jpg|jpeg|webp)$/i.test(f)) ||
               savedFiles[savedFiles.length - 1] ||
               'README.md';
@@ -2050,6 +2525,16 @@ export function aiOfficeApiPlugin(): Plugin {
         }
 
         return next();
+  };
+}
+
+export function aiOfficeApiPlugin(): Plugin {
+  return {
+    name: 'ai-office-api-middleware',
+    configureServer(server) {
+      const handler = createAiOfficeHandler(process.cwd());
+      server.middlewares.use((req, res, next) => {
+        void handler(req, res, next);
       });
     },
   };

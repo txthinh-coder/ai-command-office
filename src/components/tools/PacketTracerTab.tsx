@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cable,
+  Check,
   Cloud,
   CopyPlus,
   Cpu,
+  Edit2,
   FolderOpen,
   HardDrive,
   LayoutGrid,
@@ -46,6 +48,8 @@ interface PtDevice {
   id: string;
   name: string;
   kind: DeviceKind;
+  model?: string;
+  portCount?: number;
   x: number;
   y: number;
   ip: string;
@@ -53,6 +57,50 @@ interface PtDevice {
   vlan: string;
   status: 'online' | 'warn' | 'offline';
 }
+
+const DEVICE_MODELS: Record<DeviceKind, Array<{ model: string; label: string; defaultPorts?: number }>> = {
+  switch: [
+    { model: 'Cisco Catalyst 9200L-24P-4G', label: 'Cisco Catalyst 9200L (24 Cổng PoE+)', defaultPorts: 24 },
+    { model: 'Cisco Catalyst 9200L-48P-4G', label: 'Cisco Catalyst 9200L (48 Cổng PoE+)', defaultPorts: 48 },
+    { model: 'Cisco Catalyst 9300-24T', label: 'Cisco Catalyst 9300 (24 Cổng Data)', defaultPorts: 24 },
+    { model: 'Cisco Catalyst 9300-48P', label: 'Cisco Catalyst 9300 (48 Cổng PoE+)', defaultPorts: 48 },
+    { model: 'Cisco Catalyst 2960-X 24TS', label: 'Cisco Catalyst 2960-X (24 Cổng)', defaultPorts: 24 },
+    { model: 'Cisco Catalyst 3850-24P', label: 'Cisco Catalyst 3850 (24 Cổng)', defaultPorts: 24 },
+  ],
+  'core-switch': [
+    { model: 'Cisco Catalyst 9300-24T', label: 'Cisco Catalyst 9300 Core (24 Cổng 10G)', defaultPorts: 24 },
+    { model: 'Cisco Catalyst 9500-24Y4C', label: 'Cisco Catalyst 9500 High-Perf Core', defaultPorts: 24 },
+  ],
+  router: [
+    { model: 'Cisco ISR C1121-8P', label: 'Cisco ISR C1121-8P (Chi nhánh BIDV - 8 LAN, 2 WAN)', defaultPorts: 8 },
+    { model: 'Cisco ISR 4331', label: 'Cisco ISR 4331 (3 WAN Gigabit)', defaultPorts: 4 },
+    { model: 'Cisco 2911', label: 'Cisco 2911 Integrated Services Router', defaultPorts: 3 },
+  ],
+  firewall: [
+    { model: 'FortiGate 200F', label: 'Fortinet FortiGate 200F (HA Cluster)', defaultPorts: 18 },
+    { model: 'FortiGate 100F', label: 'Fortinet FortiGate 100F Enterprise', defaultPorts: 14 },
+  ],
+  pc: [
+    { model: 'PC Giao dịch viên (Win 11)', label: 'Máy trạm Giao dịch viên (GDV)' },
+    { model: 'PC Kiểm soát viên (Win 11)', label: 'Máy trạm Kiểm soát viên (KSV)' },
+    { model: 'PC Giám đốc Chi nhánh (Win 11)', label: 'Máy trạm Ban Giám đốc' },
+    { model: 'PC Kế toán / Tín dụng', label: 'Máy trạm Kế toán - Tín dụng' },
+  ],
+  atm: [
+    { model: 'ATM Diebold Nixdorf CS 5500', label: 'ATM Diebold Nixdorf CS 5500' },
+    { model: 'ATM NCR SelfServ 6684', label: 'ATM NCR SelfServ 6684' },
+    { model: 'ATM Nautilus Hyosung MoniMax', label: 'ATM Nautilus Hyosung' },
+    { model: 'CRM Máy nạp rút tự động', label: 'CRM CDM/CRM Nạp rút tự động' },
+  ],
+  server: [
+    { model: 'Dell PowerEdge R750', label: 'Dell PowerEdge R750 (Core Banking Cache)' },
+    { model: 'HPE ProLiant DL380 Gen10', label: 'HPE ProLiant DL380 (Chi nhánh)' },
+  ],
+  wan: [
+    { model: 'VNPT MetroNET Leased Line', label: 'Kênh truyền Leased Line VNPT 200Mbps' },
+    { model: 'Viettel OfficeWAN Backup', label: 'Kênh truyền Viettel OfficeWAN 100Mbps' },
+  ],
+};
 
 interface PtLink {
   id: string;
@@ -65,15 +113,15 @@ interface PtLink {
 }
 
 const INITIAL_DEVICES: PtDevice[] = [
-  { id: 'wan1', name: 'VNPT Leased Line', kind: 'wan', x: 110, y: 75, ip: '203.162.10.1', mac: 'ISP-WAN-01', vlan: 'WAN', status: 'online' },
-  { id: 'rtr1', name: 'RTR-BIDV-01', kind: 'router', x: 270, y: 75, ip: '10.10.0.1', mac: '00:0C:29:AA:00:01', vlan: 'MGMT', status: 'online' },
-  { id: 'fw1', name: 'FW-BIDV-200F', kind: 'firewall', x: 430, y: 75, ip: '10.10.0.2', mac: '00:09:0F:BB:00:02', vlan: 'SEC-HA', status: 'online' },
-  { id: 'core1', name: 'SW-CORE-01', kind: 'core-switch', x: 590, y: 75, ip: '10.10.1.1', mac: '68:CA:E4:CC:00:01', vlan: 'Trunk', status: 'online' },
-  { id: 'sw1', name: 'SW-ACC-T1', kind: 'switch', x: 380, y: 215, ip: '10.10.1.11', mac: '68:CA:E4:DD:00:11', vlan: 'VLAN 10/20/30', status: 'online' },
-  { id: 'pc1', name: 'PC-GDV-01', kind: 'pc', x: 120, y: 365, ip: '10.10.10.21', mac: '00:1A:2B:3C:4D:05', vlan: 'VLAN 10', status: 'online' },
-  { id: 'pc2', name: 'PC-GDV-02', kind: 'pc', x: 290, y: 365, ip: '10.10.10.22', mac: '00:1A:2B:3C:4D:06', vlan: 'VLAN 10', status: 'online' },
-  { id: 'atm1', name: 'ATM-CN01-01', kind: 'atm', x: 470, y: 365, ip: '10.10.20.11', mac: 'D4:BE:D9:88:11:14', vlan: 'VLAN 20 (ATM)', status: 'online' },
-  { id: 'srv1', name: 'SRV-FILE-01', kind: 'server', x: 640, y: 365, ip: '10.10.30.10', mac: '90:B1:1C:44:22:02', vlan: 'VLAN 30', status: 'online' },
+  { id: 'wan1', name: 'VNPT Leased Line', kind: 'wan', model: 'VNPT MetroNET Leased Line', x: 110, y: 75, ip: '203.162.10.1', mac: 'ISP-WAN-01', vlan: 'WAN', status: 'online' },
+  { id: 'rtr1', name: 'RTR-BIDV-01', kind: 'router', model: 'Cisco ISR C1121-8P', portCount: 8, x: 270, y: 75, ip: '10.10.0.1', mac: '00:0C:29:AA:00:01', vlan: 'MGMT', status: 'online' },
+  { id: 'fw1', name: 'FW-BIDV-200F', kind: 'firewall', model: 'FortiGate 200F', portCount: 18, x: 430, y: 75, ip: '10.10.0.2', mac: '00:09:0F:BB:00:02', vlan: 'SEC-HA', status: 'online' },
+  { id: 'core1', name: 'SW-CORE-01', kind: 'core-switch', model: 'Cisco Catalyst 9300-24T', portCount: 24, x: 590, y: 75, ip: '10.10.1.1', mac: '68:CA:E4:CC:00:01', vlan: 'Trunk', status: 'online' },
+  { id: 'sw1', name: 'SW-ACC-T1', kind: 'switch', model: 'Cisco Catalyst 9200L-24P-4G', portCount: 24, x: 380, y: 215, ip: '10.10.1.11', mac: '68:CA:E4:DD:00:11', vlan: 'VLAN 10/20/30', status: 'online' },
+  { id: 'pc1', name: 'PC-GDV-01', kind: 'pc', model: 'PC Giao dịch viên (Win 11)', x: 120, y: 365, ip: '10.10.10.21', mac: '00:1A:2B:3C:4D:05', vlan: 'VLAN 10', status: 'online' },
+  { id: 'pc2', name: 'PC-GDV-02', kind: 'pc', model: 'PC Giao dịch viên (Win 11)', x: 290, y: 365, ip: '10.10.10.22', mac: '00:1A:2B:3C:4D:06', vlan: 'VLAN 10', status: 'online' },
+  { id: 'atm1', name: 'ATM-CN01-01', kind: 'atm', model: 'ATM Diebold Nixdorf CS 5500', x: 470, y: 365, ip: '10.10.20.11', mac: 'D4:BE:D9:88:11:14', vlan: 'VLAN 20 (ATM)', status: 'online' },
+  { id: 'srv1', name: 'SRV-FILE-01', kind: 'server', model: 'Dell PowerEdge R750', x: 640, y: 365, ip: '10.10.30.10', mac: '90:B1:1C:44:22:02', vlan: 'VLAN 30', status: 'online' },
 ];
 
 const INITIAL_LINKS: PtLink[] = [
@@ -268,21 +316,192 @@ export const PacketTracerTab: React.FC = () => {
     [links, selectedDevice]
   );
 
+  // Switch đang được theo dõi trên mặt trước (ưu tiên thiết bị đang chọn hoặc Switch kết nối trực tiếp)
+  const activeSwitch = useMemo(() => {
+    if (selectedDevice && (selectedDevice.kind === 'switch' || selectedDevice.kind === 'core-switch')) {
+      return selectedDevice;
+    }
+    if (selectedDevice) {
+      const conn = links.find((l) => l.from === selectedDevice.id || l.to === selectedDevice.id);
+      if (conn) {
+        const peerId = conn.from === selectedDevice.id ? conn.to : conn.from;
+        const peer = devices.find((d) => d.id === peerId);
+        if (peer && (peer.kind === 'switch' || peer.kind === 'core-switch')) {
+          return peer;
+        }
+      }
+    }
+    return devices.find((d) => d.kind === 'switch') || devices.find((d) => d.kind === 'core-switch') || devices[0];
+  }, [devices, links, selectedDevice]);
+
+  const activeSwitchPortCount = activeSwitch?.portCount || (activeSwitch?.model?.includes('48') ? 48 : 24);
+
+  // Ánh xạ từng cổng Switch (1 .. 24 hoặc 48) sang thiết bị và liên kết
   const switchPortMap = useMemo(() => {
-    const map = new Map<number, { device: PtDevice; link: PtLink }>();
+    const map = new Map<number, { device: PtDevice; link: PtLink; portStr: string }>();
+    if (!activeSwitch) return map;
     links.forEach((l) => {
-      const mFrom = l.fromPort.match(/\/(\d+)$/);
-      const mTo = l.toPort.match(/\/(\d+)$/);
-      const fromDev = devices.find((d) => d.id === l.from);
-      const toDev = devices.find((d) => d.id === l.to);
-      if (fromDev?.kind === 'switch' && mFrom && toDev) {
-        map.set(Number(mFrom[1]), { device: toDev, link: l });
-      } else if (toDev?.kind === 'switch' && mTo && fromDev) {
-        map.set(Number(mTo[1]), { device: fromDev, link: l });
+      if (l.from !== activeSwitch.id && l.to !== activeSwitch.id) return;
+      const isFromSwitch = l.from === activeSwitch.id;
+      const switchPort = isFromSwitch ? l.fromPort : l.toPort;
+      const peerId = isFromSwitch ? l.to : l.from;
+      const peerDev = devices.find((d) => d.id === peerId);
+      if (!peerDev) return;
+      const m = switchPort.match(/(\d+)$/);
+      if (m) {
+        map.set(Number(m[1]), { device: peerDev, link: l, portStr: switchPort });
       }
     });
     return map;
-  }, [devices, links]);
+  }, [devices, links, activeSwitch]);
+
+  // Trạng thái chỉnh sửa cổng trực tiếp trên dây cáp (trên sơ đồ)
+  const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
+  const [editingPortInput, setEditingPortInput] = useState<string>('');
+
+  // Mở popup sửa cổng cáp
+  const startEditLinkOnCanvas = (l: PtLink) => {
+    const devFrom = devices.find((d) => d.id === l.from);
+    const devTo = devices.find((d) => d.id === l.to);
+    const isFromNet = devFrom?.kind === 'switch' || devFrom?.kind === 'core-switch' || devFrom?.kind === 'router';
+    const isToNet = devTo?.kind === 'switch' || devTo?.kind === 'core-switch' || devTo?.kind === 'router';
+    const currentPort = isFromNet && !isToNet ? l.fromPort : isToNet && !isFromNet ? l.toPort : l.fromPort;
+    setEditingLinkId(l.id);
+    setEditingPortInput(currentPort);
+  };
+
+  // Áp dụng đổi cổng cáp (cập nhật đúng phía thiết bị Switch/Router)
+  const applyLinkPortChange = (linkId: string, newPortStr: string) => {
+    const cleanPort = newPortStr.trim();
+    if (!cleanPort) return;
+    setLinks((prev) =>
+      prev.map((l) => {
+        if (l.id !== linkId) return l;
+        const devFrom = devices.find((d) => d.id === l.from);
+        const devTo = devices.find((d) => d.id === l.to);
+        const isFromNet = devFrom?.kind === 'switch' || devFrom?.kind === 'core-switch' || devFrom?.kind === 'router';
+        const isToNet = devTo?.kind === 'switch' || devTo?.kind === 'core-switch' || devTo?.kind === 'router';
+
+        if (isFromNet && !isToNet) {
+          return { ...l, fromPort: cleanPort };
+        } else if (isToNet && !isFromNet) {
+          return { ...l, toPort: cleanPort };
+        } else {
+          return { ...l, fromPort: cleanPort };
+        }
+      })
+    );
+    setEditingLinkId(null);
+    flashNotice(`✓ Đã đổi cổng đấu nối thành ${cleanPort}`);
+  };
+
+  // Cập nhật trường bất kỳ của một đường cáp
+  const updateLinkField = (
+    linkId: string,
+    field: keyof PtLink,
+    value: string
+  ) => {
+    setLinks((prev) =>
+      prev.map((l) => (l.id === linkId ? { ...l, [field]: value } : l))
+    );
+  };
+
+  // Xóa 1 đường cáp
+  const handleRemoveLink = (linkId: string) => {
+    setLinks((prev) => prev.filter((l) => l.id !== linkId));
+    setEditingLinkId(null);
+    flashNotice('✓ Đã gỡ dây cáp nối');
+  };
+
+  // Click vào cổng trên mặt trước Switch (24 hoặc 48 cổng)
+  const handleFaceplatePortClick = (portNum: number) => {
+    if (!activeSwitch) return;
+    const targetPortStr = `Gi1/0/${portNum}`;
+
+    // Nếu đang chọn một thiết bị đầu cuối (PC, ATM, Server) khác với Switch:
+    if (selectedDevice && selectedDevice.id !== activeSwitch.id) {
+      const existingLink = links.find(
+        (l) =>
+          (l.from === selectedDevice.id && l.to === activeSwitch.id) ||
+          (l.to === selectedDevice.id && l.from === activeSwitch.id)
+      );
+
+      if (existingLink) {
+        const isFromSwitch = existingLink.from === activeSwitch.id;
+        setLinks((prev) =>
+          prev.map((l) =>
+            l.id === existingLink.id
+              ? isFromSwitch
+                ? { ...l, fromPort: targetPortStr }
+                : { ...l, toPort: targetPortStr }
+              : l
+          )
+        );
+        flashNotice(`✓ Đã đổi cổng nối ${selectedDevice.name} sang ${targetPortStr} trên ${activeSwitch.name}`);
+      } else {
+        const newLink: PtLink = {
+          id: `l-${Date.now()}`,
+          from: activeSwitch.id,
+          to: selectedDevice.id,
+          fromPort: targetPortStr,
+          toPort: 'NIC0',
+          speed: '1Gbps',
+          linkType: 'access',
+        };
+        setLinks((prev) => [...prev, newLink]);
+        flashNotice(`✓ Đã cắm ${selectedDevice.name} vào cổng ${targetPortStr} trên ${activeSwitch.name}`);
+      }
+      return;
+    }
+
+    // Nếu bấm vào cổng đã có thiết bị: chuyển sang chọn thiết bị đó
+    const entry = switchPortMap.get(portNum);
+    if (entry) {
+      setSelectedId(entry.device.id);
+      flashNotice(`Đang chọn: ${entry.device.name} (cổng ${entry.portStr})`);
+    }
+  };
+
+  // 1-Click cắm máy đang chọn vào cổng trống đầu tiên của Switch
+  const handleConnectSelectedToSwitch = () => {
+    if (!selectedDevice || !activeSwitch || selectedDevice.id === activeSwitch.id) return;
+    const usedPorts = new Set(switchPortMap.keys());
+    let freePort = 1;
+    for (let p = 1; p <= activeSwitchPortCount; p += 1) {
+      if (!usedPorts.has(p) && p !== 23 && p !== 24 && p !== 47 && p !== 48) {
+        freePort = p;
+        break;
+      }
+    }
+    const targetPortStr = `Gi1/0/${freePort}`;
+    const newLink: PtLink = {
+      id: `l-${Date.now()}`,
+      from: activeSwitch.id,
+      to: selectedDevice.id,
+      fromPort: targetPortStr,
+      toPort: 'NIC0',
+      speed: '1Gbps',
+      linkType: 'access',
+    };
+    setLinks((prev) => [...prev, newLink]);
+    flashNotice(`✓ Đã cắm ${selectedDevice.name} vào cổng ${targetPortStr} trên ${activeSwitch.name}`);
+  };
+
+  // Đổi cấu hình số cổng (24P / 48P) cho Switch
+  const handleToggleSwitchPortCount = (switchId: string, count: 24 | 48) => {
+    setDevices((prev) =>
+      prev.map((d) =>
+        d.id === switchId
+          ? {
+              ...d,
+              portCount: count,
+              model: count === 48 ? 'Cisco Catalyst 9300-48P' : 'Cisco Catalyst 9200L-24P-4G',
+            }
+          : d
+      )
+    );
+    flashNotice(`✓ Đã chuyển ${activeSwitch?.name} sang ${count} Cổng (${count === 48 ? 'Catalyst 9300-48P' : 'Catalyst 9200-24P'})`);
+  };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingId || !canvasRef.current) return;
@@ -299,48 +518,88 @@ export const PacketTracerTab: React.FC = () => {
       if (!cableSourceId) {
         setCableSourceId(dev.id);
       } else if (cableSourceId !== dev.id) {
-        const nextPortNum = Math.min(22, links.length + 3);
+        const devA = devices.find((d) => d.id === cableSourceId);
+        const devB = dev;
+        const isANet = devA?.kind === 'switch' || devA?.kind === 'core-switch' || devA?.kind === 'router';
+        const isBNet = devB?.kind === 'switch' || devB?.kind === 'core-switch' || devB?.kind === 'router';
+
+        // Tìm cổng trống tiếp theo
+        const usedPorts = new Set(switchPortMap.keys());
+        let freePort = 1;
+        for (let p = 1; p <= (activeSwitchPortCount || 24); p += 1) {
+          if (!usedPorts.has(p) && p !== 23 && p !== 24 && p !== 47 && p !== 48) {
+            freePort = p;
+            break;
+          }
+        }
+
         const newLink: PtLink = {
           id: `l-${Date.now()}`,
-          from: cableSourceId,
-          to: dev.id,
-          fromPort: `Gi1/0/${nextPortNum}`,
+          from: isBNet && !isANet ? devB.id : cableSourceId,
+          to: isBNet && !isANet ? cableSourceId : devB.id,
+          fromPort: `Gi1/0/${freePort}`,
           toPort: 'NIC0',
           speed: '1Gbps',
-          linkType: 'access',
+          linkType: isANet && isBNet ? 'trunk' : 'access',
         };
         setLinks((prev) => [...prev, newLink]);
         setCableSourceId(null);
         setCableMode(false);
+        flashNotice(`✓ Đã nối cáp giữa ${devA?.name} và ${devB.name} (cổng Gi1/0/${freePort})`);
       }
       return;
     }
     setSelectedId(dev.id);
   };
 
-  const handleAddDevice = (kind: DeviceKind) => {
+  // Thêm thiết bị mới (PC, ATM, Switch 9200-24, Switch 9300-48, Router 1121)
+  const handleAddDeviceWithModel = (
+    kind: DeviceKind,
+    customName?: string,
+    modelName?: string,
+    portCount?: number
+  ) => {
     const idx = devices.length + 1;
-    const prefix =
-      kind === 'pc'
-        ? 'PC-NEW'
-        : kind === 'atm'
-        ? 'ATM-NEW'
-        : kind === 'switch'
-        ? 'SW-ACC'
-        : 'RTR-NEW';
+    let prefix = 'DEV';
+    let defaultModel = modelName;
+    let defaultPorts = portCount;
+    let vlan = 'VLAN 10';
+
+    if (kind === 'pc') {
+      prefix = 'PC-NEW';
+      defaultModel = defaultModel || 'PC Giao dịch viên (Win 11)';
+    } else if (kind === 'atm') {
+      prefix = 'ATM-NEW';
+      defaultModel = defaultModel || 'ATM Diebold Nixdorf CS 5500';
+      vlan = 'VLAN 20 (ATM)';
+    } else if (kind === 'switch') {
+      prefix = defaultPorts === 48 ? 'SW-9300' : 'SW-9200';
+      defaultModel = defaultModel || (defaultPorts === 48 ? 'Cisco Catalyst 9300-48P' : 'Cisco Catalyst 9200L-24P-4G');
+      defaultPorts = defaultPorts || 24;
+      vlan = 'Trunk / Access';
+    } else if (kind === 'router') {
+      prefix = 'RTR-1121';
+      defaultModel = defaultModel || 'Cisco ISR C1121-8P';
+      defaultPorts = defaultPorts || 8;
+      vlan = 'MGMT / WAN';
+    }
+
     const newDev: PtDevice = {
       id: `${kind}-${Date.now()}`,
-      name: `${prefix}-${String(idx).padStart(2, '0')}`,
+      name: customName || `${prefix}-${String(idx).padStart(2, '0')}`,
       kind,
-      x: 140 + ((idx * 90) % 520),
-      y: kind === 'pc' || kind === 'atm' ? 360 : 210,
-      ip: `10.10.${kind === 'atm' ? 20 : 10}.${30 + idx}`,
+      model: defaultModel,
+      portCount: defaultPorts,
+      x: 140 + ((idx * 95) % 520),
+      y: kind === 'pc' || kind === 'atm' ? 360 : kind === 'router' ? 75 : 210,
+      ip: `10.10.${kind === 'atm' ? 20 : kind === 'router' ? 0 : 10}.${30 + idx}`,
       mac: `00:1A:2B:99:${String(idx).padStart(2, '0')}:${String(idx + 10).padStart(2, '0')}`,
-      vlan: kind === 'atm' ? 'VLAN 20 (ATM)' : 'VLAN 10',
+      vlan,
       status: 'online',
     };
     setDevices((prev) => [...prev, newDev]);
     setSelectedId(newDev.id);
+    flashNotice(`✓ Đã thêm ${newDev.name} (${newDev.model || kind})`);
   };
 
   const handleAutoArrange = () => {
@@ -768,27 +1027,48 @@ export const PacketTracerTab: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => handleAddDevice('pc')}
+            onClick={() => handleAddDeviceWithModel('pc')}
             className="flex items-center gap-1 rounded-md border border-[#B8D8D5] bg-[#F7FBFB] px-2 py-1 text-[10.5px] font-bold text-[#005B58] hover:bg-[#E6F4F3]"
+            title="Thêm máy trạm PC giao dịch viên"
           >
             <Plus className="h-3 w-3" />
             <span>PC</span>
           </button>
           <button
             type="button"
-            onClick={() => handleAddDevice('atm')}
+            onClick={() => handleAddDeviceWithModel('atm')}
             className="flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-[10.5px] font-bold text-amber-800 hover:bg-amber-100"
+            title="Thêm máy ATM/CRM BIDV"
           >
             <Plus className="h-3 w-3" />
             <span>ATM</span>
           </button>
           <button
             type="button"
-            onClick={() => handleAddDevice('switch')}
+            onClick={() => handleAddDeviceWithModel('switch', undefined, 'Cisco Catalyst 9200L-24P-4G', 24)}
             className="flex items-center gap-1 rounded-md border border-[#B8D8D5] bg-[#F7FBFB] px-2 py-1 text-[10.5px] font-bold text-[#005B58] hover:bg-[#E6F4F3]"
+            title="Thêm Switch Cisco Catalyst 9200L (24 Cổng PoE+)"
           >
             <Plus className="h-3 w-3" />
-            <span>Switch</span>
+            <span>SW 9200 (24P)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAddDeviceWithModel('switch', undefined, 'Cisco Catalyst 9300-48P', 48)}
+            className="flex items-center gap-1 rounded-md border border-teal-300 bg-teal-50 px-2 py-1 text-[10.5px] font-bold text-teal-800 hover:bg-teal-100"
+            title="Thêm Switch Cisco Catalyst 9300 (48 Cổng PoE+)"
+          >
+            <Plus className="h-3 w-3" />
+            <span>SW 9300 (48P)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAddDeviceWithModel('router', undefined, 'Cisco ISR C1121-8P', 8)}
+            className="flex items-center gap-1 rounded-md border border-indigo-300 bg-indigo-50 px-2 py-1 text-[10.5px] font-bold text-indigo-800 hover:bg-indigo-100"
+            title="Thêm Router Cisco ISR C1121-8P Chi nhánh"
+          >
+            <Plus className="h-3 w-3" />
+            <span>Router 1121</span>
           </button>
           <button
             type="button"
@@ -891,56 +1171,32 @@ export const PacketTracerTab: React.FC = () => {
             backgroundSize: '20px 20px',
           }}
         >
-          {/* SVG Cables */}
+          {/* SVG Cables (Only Lines & Ping Animation) */}
           <svg className="pointer-events-none absolute inset-0 h-full w-full">
             {links.map((l) => {
               const a = devices.find((d) => d.id === l.from);
               const b = devices.find((d) => d.id === l.to);
               if (!a || !b) return null;
-              const isHighlighted =
-                selectedId === a.id || selectedId === b.id;
-              const mx = (a.x + b.x) / 2;
-              const my = (a.y + b.y) / 2;
+              const isHighlighted = selectedId === a.id || selectedId === b.id;
               return (
-                <g key={l.id}>
-                  <line
-                    x1={a.x}
-                    y1={a.y}
-                    x2={b.x}
-                    y2={b.y}
-                    stroke={
-                      isHighlighted
-                        ? '#F59E0B'
-                        : l.linkType === 'wan'
-                        ? '#0284C7'
-                        : l.linkType === 'trunk'
-                        ? '#006B68'
-                        : '#64748B'
-                    }
-                    strokeWidth={isHighlighted ? 3.2 : 2}
-                    strokeDasharray={l.linkType === 'wan' ? '6 4' : undefined}
-                  />
-                  <rect
-                    x={mx - 28}
-                    y={my - 9}
-                    width="56"
-                    height="16"
-                    rx="4"
-                    fill={isHighlighted ? '#FFC62F' : '#F1F5F9'}
-                    stroke="#CBD5E1"
-                  />
-                  <text
-                    x={mx}
-                    y={my + 3}
-                    textAnchor="middle"
-                    fontSize="8.5"
-                    fontWeight="700"
-                    fill="#0F2F2E"
-                    fontFamily="monospace"
-                  >
-                    {l.fromPort}
-                  </text>
-                </g>
+                <line
+                  key={l.id}
+                  x1={a.x}
+                  y1={a.y}
+                  x2={b.x}
+                  y2={b.y}
+                  stroke={
+                    isHighlighted
+                      ? '#F59E0B'
+                      : l.linkType === 'wan'
+                      ? '#0284C7'
+                      : l.linkType === 'trunk'
+                      ? '#006B68'
+                      : '#64748B'
+                  }
+                  strokeWidth={isHighlighted ? 3.2 : 2}
+                  strokeDasharray={l.linkType === 'wan' ? '6 4' : undefined}
+                />
               );
             })}
             {pingAnim && (
@@ -962,6 +1218,116 @@ export const PacketTracerTab: React.FC = () => {
               </circle>
             )}
           </svg>
+
+          {/* HTML Interactive Badges on Cables with Inline Quick-Edit */}
+          {links.map((l) => {
+            const a = devices.find((d) => d.id === l.from);
+            const b = devices.find((d) => d.id === l.to);
+            if (!a || !b) return null;
+            const isHighlighted = selectedId === a.id || selectedId === b.id;
+            const mx = (a.x + b.x) / 2;
+            const my = (a.y + b.y) / 2;
+            const isEditing = editingLinkId === l.id;
+
+            const devFrom = a;
+            const devTo = b;
+            const isFromNet = devFrom.kind === 'switch' || devFrom.kind === 'core-switch' || devFrom.kind === 'router';
+            const isToNet = devTo.kind === 'switch' || devTo.kind === 'core-switch' || devTo.kind === 'router';
+            const displayPort = isFromNet && !isToNet ? l.fromPort : isToNet && !isFromNet ? l.toPort : l.fromPort;
+
+            return (
+              <div
+                key={`badge-${l.id}`}
+                style={{
+                  left: `${mx}px`,
+                  top: `${my}px`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                className="absolute z-20"
+              >
+                {!isEditing ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startEditLinkOnCanvas(l);
+                    }}
+                    title={`Cáp ${a.name} ↔ ${b.name} (${displayPort}) — Bấm để đổi cổng hoặc xóa cáp`}
+                    className={`flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[9px] font-bold shadow-xs transition hover:scale-110 cursor-pointer ${
+                      isHighlighted
+                        ? 'border border-[#B45309] bg-[#FFC62F] text-[#004D4A] ring-2 ring-amber-400'
+                        : 'border border-slate-300 bg-white/95 text-slate-700 hover:border-[#006B68] hover:text-[#006B68]'
+                    }`}
+                  >
+                    <span>{displayPort}</span>
+                    <Edit2 className="h-2.5 w-2.5 opacity-70" />
+                  </button>
+                ) : (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex flex-col gap-1.5 rounded-lg border-2 border-[#006B68] bg-white p-2 shadow-xl w-52 text-[10px]"
+                  >
+                    <div className="flex items-center justify-between font-bold text-[#006B68]">
+                      <span>Đổi cổng nối cáp</span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingLinkId(null)}
+                        className="text-slate-400 hover:text-slate-700 text-xs"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div className="text-slate-500 font-mono text-[9px] truncate">
+                      {a.name} ↔ {b.name}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="text"
+                        value={editingPortInput}
+                        onChange={(e) => setEditingPortInput(e.target.value)}
+                        placeholder="VD: Gi1/0/12"
+                        className="w-full rounded border border-[#CCE3E1] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#004D4A] outline-none focus:border-[#006B68]"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={() => applyLinkPortChange(l.id, editingPortInput)}
+                        className="rounded bg-[#006B68] px-2 py-0.5 font-bold text-white hover:bg-[#005552]"
+                        title="Lưu cổng"
+                      >
+                        <Check className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-1 pt-1 border-t border-slate-100">
+                      <select
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            setEditingPortInput(e.target.value);
+                            applyLinkPortChange(l.id, e.target.value);
+                          }
+                        }}
+                        className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[9px] font-mono text-slate-700 outline-none"
+                      >
+                        <option value="">-- Chọn cổng nhanh --</option>
+                        {Array.from({ length: activeSwitchPortCount || 24 }, (_, idx) => `Gi1/0/${idx + 1}`).map((p) => (
+                          <option key={p} value={p}>{p}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveLink(l.id)}
+                        className="flex items-center gap-0.5 rounded px-1.5 py-0.5 font-semibold text-rose-600 hover:bg-rose-50"
+                        title="Gỡ dây cáp này"
+                      >
+                        <Trash2 className="h-2.5 w-2.5" />
+                        <span>Gỡ</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
 
           {/* Draggable Network Devices */}
           {devices.map((dev) => {
@@ -1138,7 +1504,35 @@ export const PacketTracerTab: React.FC = () => {
                       title="Nhấp để sửa VLAN"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-y-1 text-[11px] items-center">
+                  <div className="grid grid-cols-2 gap-y-1.5 text-[11px] items-center">
+                    <span className="text-slate-500">Model thiết bị:</span>
+                    <select
+                      value={selectedDevice.model || ''}
+                      onChange={(e) => {
+                        const newModel = e.target.value;
+                        const modelInfo = (DEVICE_MODELS[selectedDevice.kind] || []).find((m) => m.model === newModel);
+                        setDevices((prev) =>
+                          prev.map((d) =>
+                            d.id === selectedDevice.id
+                              ? {
+                                  ...d,
+                                  model: newModel,
+                                  portCount: modelInfo?.defaultPorts || d.portCount,
+                                }
+                              : d
+                          )
+                        );
+                        flashNotice(`✓ Đã đổi model sang: ${newModel}`);
+                      }}
+                      className="rounded border border-[#CCE3E1] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#006B68] outline-none focus:border-[#006B68]"
+                    >
+                      {(DEVICE_MODELS[selectedDevice.kind] || []).map((m) => (
+                        <option key={m.model} value={m.model}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+
                     <span className="text-slate-500">Địa chỉ IP:</span>
                     <input
                       type="text"
@@ -1157,58 +1551,144 @@ export const PacketTracerTab: React.FC = () => {
                       }
                       className="rounded border border-transparent px-1 font-mono font-bold text-[#006B68] outline-none hover:border-[#CCE3E1] focus:border-[#006B68] focus:bg-[#F7FBFB]"
                     />
-                    <span className="text-slate-500">Cổng đấu nối:</span>
-                    <span className="font-mono font-bold text-amber-700">
-                      {connectedLinks.length > 0
-                        ? connectedLinks
-                            .map((l) => {
-                              const peerId =
-                                l.from === selectedDevice.id ? l.to : l.from;
-                              const peer = devices.find((d) => d.id === peerId);
-                              const peerPort =
-                                l.from === selectedDevice.id
-                                  ? l.toPort
-                                  : l.fromPort;
-                              return `${peer?.name || peerId} [${peerPort}]`;
-                            })
-                            .join(', ')
-                        : 'Chưa nối cáp'}
-                    </span>
+                    <span className="text-slate-500 self-start pt-0.5">Cổng đấu nối:</span>
+                    <div className="flex flex-col gap-1.5">
+                      {connectedLinks.length === 0 ? (
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-bold text-amber-700">Chưa nối cáp</span>
+                          {activeSwitch && selectedDevice.id !== activeSwitch.id && (
+                            <button
+                              type="button"
+                              onClick={handleConnectSelectedToSwitch}
+                              className="rounded bg-[#006B68] px-2 py-0.5 text-[10px] font-bold text-white hover:bg-[#005552]"
+                            >
+                              + Cắm vào {activeSwitch.name}
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        connectedLinks.map((l) => {
+                          const isFrom = l.from === selectedDevice.id;
+                          const peerId = isFrom ? l.to : l.from;
+                          const peer = devices.find((d) => d.id === peerId);
+                          const isPeerSwitch = peer?.kind === 'switch' || peer?.kind === 'core-switch';
+                          const side: 'fromPort' | 'toPort' = isFrom ? 'toPort' : 'fromPort';
+                          const peerPort = l[side];
+                          const peerPortCount = peer?.portCount || (peer?.model?.includes('48') ? 48 : 24);
+
+                          return (
+                            <div key={l.id} className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate font-mono font-bold text-slate-700">
+                                {peer?.name || peerId}:
+                              </span>
+                              {/* Ô gõ trực tiếp tên cổng */}
+                              <input
+                                type="text"
+                                value={peerPort}
+                                onChange={(e) => updateLinkField(l.id, side, e.target.value)}
+                                placeholder="VD: Gi1/0/11"
+                                className="w-24 rounded border border-[#CCE3E1] px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-amber-700 outline-none focus:border-[#006B68] focus:bg-[#F7FBFB]"
+                                title="Gõ trực tiếp tên cổng (VD: Gi1/0/11)"
+                              />
+                              {/* Dropdown chọn nhanh cổng Switch */}
+                              {isPeerSwitch && (
+                                <select
+                                  value={peerPort}
+                                  onChange={(e) => updateLinkField(l.id, side, e.target.value)}
+                                  className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[9.5px] text-slate-600 outline-none hover:border-[#006B68]"
+                                  title="Chọn nhanh danh sách cổng Switch"
+                                >
+                                  {Array.from({ length: peerPortCount }, (_, idx) => `Gi1/0/${idx + 1}`).map((p) => (
+                                    <option key={p} value={p}>{p}</option>
+                                  ))}
+                                </select>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveLink(l.id)}
+                                className="text-slate-400 hover:text-rose-600"
+                                title="Gỡ cáp này"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* Right: Interactive 24-Port Access Switch Faceplate */}
-              <div className="rounded-xl border border-[#1E4B48] bg-[#092120] p-2.5 text-white">
-                <div className="mb-1.5 flex items-center justify-between text-[10px] text-teal-100">
-                  <b>SW-ACC-T1 • Mặt trước 24 Cổng (Click để chọn máy)</b>
-                  <span>🟢 Active • 🔵 Trunk • 🟡 Đang chọn</span>
+              {/* Right: Interactive 24-Port or 48-Port Switch Faceplate */}
+              <div className="rounded-xl border border-[#1E4B48] bg-[#092120] p-2.5 text-white flex flex-col justify-between">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px] text-teal-100">
+                  <div className="flex items-center gap-1.5">
+                    <b>{activeSwitch?.name || 'Switch'}</b>
+                    <span className="rounded bg-teal-900/80 px-1.5 py-0.5 font-mono text-[9px] text-[#FFC62F]">
+                      {activeSwitch?.model || 'Catalyst 9200L'}
+                    </span>
+                    {activeSwitch && (activeSwitch.kind === 'switch' || activeSwitch.kind === 'core-switch') && (
+                      <div className="flex items-center rounded border border-teal-700 bg-teal-950 p-0.5 text-[9px]">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSwitchPortCount(activeSwitch.id, 24)}
+                          className={`rounded px-1.5 py-0.5 font-bold ${
+                            activeSwitchPortCount === 24
+                              ? 'bg-[#FFC62F] text-[#004D4A]'
+                              : 'text-teal-200 hover:text-white'
+                          }`}
+                        >
+                          24 Cổng
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSwitchPortCount(activeSwitch.id, 48)}
+                          className={`rounded px-1.5 py-0.5 font-bold ${
+                            activeSwitchPortCount === 48
+                              ? 'bg-[#FFC62F] text-[#004D4A]'
+                              : 'text-teal-200 hover:text-white'
+                          }`}
+                        >
+                          48 Cổng
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <span className="text-[9px]">🟢 Active • 🔵 Trunk • 🟡 Đang chọn</span>
                 </div>
-                <div className="grid grid-cols-12 gap-1">
-                  {Array.from({ length: 24 }, (_, idx) => idx + 1).map((p) => {
+                <div
+                  className={`grid gap-1 overflow-y-auto max-h-[145px] pr-0.5 ${
+                    activeSwitchPortCount === 48 ? 'grid-cols-12' : 'grid-cols-12'
+                  }`}
+                >
+                  {Array.from({ length: activeSwitchPortCount || 24 }, (_, idx) => idx + 1).map((p) => {
                     const entry = switchPortMap.get(p);
-                    const isTrunk = p === 23 || p === 24;
+                    const isTrunk =
+                      activeSwitchPortCount === 48
+                        ? p === 47 || p === 48
+                        : p === 23 || p === 24;
                     const isSel = entry?.device.id === selectedId;
                     return (
                       <button
                         key={p}
                         type="button"
-                        onClick={() => entry && setSelectedId(entry.device.id)}
+                        onClick={() => handleFaceplatePortClick(p)}
                         title={
                           entry
                             ? `Gi1/0/${p} → ${entry.device.name} (${entry.device.mac})`
                             : isTrunk
                             ? `Gi1/0/${p} (Uplink Trunk)`
-                            : `Gi1/0/${p} (Trống)`
+                            : `Gi1/0/${p} (Trống) — Click để chuyển cáp của máy đang chọn sang cổng này`
                         }
-                        className={`flex flex-col items-center rounded border py-1 font-mono text-[9px] font-bold transition ${
+                        className={`flex flex-col items-center rounded border py-0.5 font-mono text-[8.5px] font-bold transition ${
                           isSel
                             ? 'border-[#FFC62F] bg-[#FFC62F] text-[#004D4A] scale-105'
                             : isTrunk
                             ? 'border-sky-400 bg-sky-900/60 text-sky-200'
                             : entry
                             ? 'border-emerald-400 bg-emerald-900/60 text-emerald-200 hover:bg-emerald-800'
-                            : 'border-slate-700 bg-slate-900/60 text-slate-500'
+                            : 'border-slate-700 bg-slate-900/60 text-slate-500 hover:border-[#FFC62F] hover:text-[#FFC62F]'
                         }`}
                       >
                         <span>{p}</span>

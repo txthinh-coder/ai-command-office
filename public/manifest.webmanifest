@@ -1,0 +1,16 @@
+{
+  "name": "BIDV AI Command Office",
+  "short_name": "AI Office",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#005B58",
+  "theme_color": "#006B68",
+  "icons": [
+    {
+      "src": "/bidv-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

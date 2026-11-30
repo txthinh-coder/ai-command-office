@@ -137,8 +137,10 @@ const BidvRobotAvatar2D: React.FC<{
 export const Office2DView: React.FC = () => {
   const agents = useOfficeStore((s) => s.agents);
   const officeTheme = useOfficeStore((s) => s.officeTheme);
+  const uiLayoutMode = useOfficeStore((s) => s.uiLayoutMode);
   const showBadges = useOfficeStore((s) => s.showBadges);
   const selectedAgentId = useOfficeStore((s) => s.selectedAgentId);
+  const isMobile = uiLayoutMode === 'mobile';
 
   const selectAgent = useOfficeStore((s) => s.selectAgent);
   const toggleBadges = useOfficeStore((s) => s.toggleBadges);
@@ -160,29 +162,43 @@ export const Office2DView: React.FC = () => {
       }`}
     >
       {/* Top-Left HUD + 3D/2D Mode Toggle */}
-      <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-2.5 rounded-lg border border-[#B8D8D5] bg-white/95 px-3 py-1.5 text-xs text-[#0F2F2E] shadow-sm backdrop-blur-md">
-          <span className="font-bold text-[#006B68]">BIDV 2D Office Floorplan</span>
+      <div
+        className={`absolute z-20 flex flex-wrap items-center gap-1.5 ${
+          isMobile ? 'left-2 right-2 top-2 justify-between' : 'left-3 top-3 gap-2'
+        }`}
+      >
+        <div
+          className={`flex items-center rounded-lg border border-[#B8D8D5] bg-white/95 text-[#0F2F2E] shadow-sm backdrop-blur-md ${
+            isMobile ? 'gap-2 px-2 py-1 text-[10.5px]' : 'gap-2.5 px-3 py-1.5 text-xs'
+          }`}
+        >
+          <span className="font-bold text-[#006B68]">
+            {isMobile ? 'Lobby 2D' : 'BIDV 2D Office Floorplan'}
+          </span>
           <span className="h-3.5 w-px bg-[#CFE4E2]" />
-          <span className="flex items-center gap-1.5 font-semibold text-[#005C59]">
+          <span className="flex items-center gap-1 font-semibold text-[#005C59]">
             <span className="h-2 w-2 rounded-full bg-[#00A39B]" />
             <span>
-              {atDeskCount}/{agents.length} Nô lệ cho tư bản
+              {atDeskCount}/{agents.length}
+              {isMobile ? ' Làm việc' : ' Nô lệ cho tư bản'}
             </span>
           </span>
-          <span className="flex items-center gap-1.5 font-semibold text-[#B45309]">
-            <span className="h-2 w-2 rounded-full bg-[#FFC62F] ring-1 ring-amber-400" />
-            <span>{inLoungeCount} Phòng nghỉ uống bia</span>
+          <span className="flex items-center gap-1 font-semibold text-[#005C59]">
+            <span className="h-2 w-2 rounded-full bg-[#00A39B]" />
+            <span>
+              {inLoungeCount}
+              {isMobile ? ' 🍺' : ' Phòng nghỉ uống bia'}
+            </span>
           </span>
           {inMeetingCount > 0 && (
-            <span className="flex items-center gap-1.5 font-medium text-teal-700">
+            <span className="flex items-center gap-1 font-medium text-teal-700">
               <span className="h-2 w-2 rounded-full bg-[#00A39B]" />
-              <span>{inMeetingCount} Phòng họp</span>
+              <span>{inMeetingCount} Họp</span>
             </span>
           )}
         </div>
 
-        <div className="flex items-center rounded-lg border border-[#B8D8D5] bg-white/95 p-0.5 text-[11px] shadow-sm">
+        <div className="flex items-center rounded-lg border border-[#B8D8D5] bg-white/95 p-0.5 text-[11px] shadow-sm shrink-0">
           <button
             type="button"
             onClick={() => setOfficeDisplayMode('3d')}
@@ -324,11 +340,11 @@ export const Office2DView: React.FC = () => {
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="rounded-full border-2 border-[#FFC62F] bg-white px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#D97706] shadow-xs">
+              <span className="rounded-full border border-[#006B68]/35 bg-white/95 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#005C59] shadow-sm">
                 🍺 Phòng Nghỉ Uống Bia ({inLoungeCount})
               </span>
-              <span className="rounded border border-[#FFC62F] bg-white px-1.5 py-0.5 text-[9px] font-bold text-[#D97706]">
-                GOLDEN PUB
+              <span className="rounded border border-[#CBE2DF] bg-white px-2 py-0.5 text-[9.5px] font-bold text-[#006B68]">
+                BIDV Lounge
               </span>
             </div>
 
@@ -436,22 +452,22 @@ export const Office2DView: React.FC = () => {
       </div>
 
       {/* Floating Bottom Toolbar */}
-      <div className="absolute bottom-2.5 left-1/2 z-20 flex -translate-x-1/2 flex-nowrap items-center gap-1 rounded-xl border border-[#B8D8D5] bg-white/95 px-1.5 py-1 shadow-lg backdrop-blur-md whitespace-nowrap">
+      <div className="absolute bottom-2.5 left-1/2 z-20 flex max-w-[calc(100%-16px)] -translate-x-1/2 flex-nowrap items-center gap-1 overflow-x-auto rounded-xl border border-[#B8D8D5] bg-white/95 px-1.5 py-1 shadow-lg backdrop-blur-md whitespace-nowrap">
         <button
           type="button"
           onClick={() => setOfficeDisplayMode('3d')}
-          className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0F2F2E] transition hover:bg-[#E6F4F3] hover:text-[#006B68]"
+          className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0F2F2E] transition hover:bg-[#E6F4F3] hover:text-[#006B68]"
         >
           <Box className="h-3.5 w-3.5 text-[#006B68]" />
-          <span>Chuyển sang 3D</span>
+          <span>{isMobile ? '3D' : 'Chuyển sang 3D'}</span>
         </button>
 
-        <span className="h-3.5 w-px bg-[#D3E5E3]" />
+        <span className="h-3.5 w-px shrink-0 bg-[#D3E5E3]" />
 
         <button
           type="button"
           onClick={toggleBadges}
-          className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+          className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
             showBadges
               ? 'bg-[#E6F4F3] text-[#006B68]'
               : 'text-slate-600 hover:bg-[#E6F4F3] hover:text-[#006B68]'
@@ -462,29 +478,29 @@ export const Office2DView: React.FC = () => {
           ) : (
             <EyeOff className="h-3.5 w-3.5 text-slate-400" />
           )}
-          <span>{showBadges ? 'Ẩn bảng tên' : 'Hiện bảng tên'}</span>
+          <span>{isMobile ? 'Tên' : showBadges ? 'Ẩn bảng tên' : 'Hiện bảng tên'}</span>
         </button>
 
-        <span className="h-3.5 w-px bg-[#D3E5E3]" />
+        <span className="h-3.5 w-px shrink-0 bg-[#D3E5E3]" />
 
         <button
           type="button"
           onClick={sendIdleAgentsToLounge}
-          className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0F2F2E] transition hover:bg-amber-50 hover:text-amber-700"
+          className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0F2F2E] transition hover:bg-amber-50 hover:text-amber-700"
         >
           <Beer className="h-3.5 w-3.5 text-amber-500" />
-          <span>Ra Phòng Bia (Khi Rảnh)</span>
+          <span>{isMobile ? 'Bia' : 'Ra Phòng Bia (Khi Rảnh)'}</span>
         </button>
 
-        <span className="h-3.5 w-px bg-[#D3E5E3]" />
+        <span className="h-3.5 w-px shrink-0 bg-[#D3E5E3]" />
 
         <button
           type="button"
           onClick={gatherAllToDesks}
-          className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0F2F2E] transition hover:bg-[#E6F4F3] hover:text-[#006B68]"
+          className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-[#0F2F2E] transition hover:bg-[#E6F4F3] hover:text-[#006B68]"
         >
           <Users className="h-3.5 w-3.5 text-[#006B68]" />
-          <span>Tập hợp về Bàn</span>
+          <span>{isMobile ? 'Về Bàn' : 'Tập hợp về Bàn'}</span>
         </button>
       </div>
     </div>

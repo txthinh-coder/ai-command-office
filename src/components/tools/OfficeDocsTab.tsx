@@ -7,6 +7,8 @@ import {
   AlignRight,
   Bold,
   Download,
+  ExternalLink,
+  FileDown,
   FileSpreadsheet,
   FileText,
   Italic,
@@ -36,7 +38,15 @@ interface LoadedWordDoc {
   rawText: string;
 }
 
-type LoadedDoc = LoadedExcelDoc | LoadedWordDoc;
+interface LoadedPdfDoc {
+  kind: 'pdf';
+  fileName: string;
+  blobUrl: string;
+  base64: string;
+  sizeBytes: number;
+}
+
+type LoadedDoc = LoadedExcelDoc | LoadedWordDoc | LoadedPdfDoc;
 
 interface CellStyle {
   bold?: boolean;
@@ -171,6 +181,7 @@ export const OfficeDocsTab: React.FC = () => {
       notify('↩️ Đã hoàn tác trong tài liệu Word');
       return;
     }
+    if (doc.kind !== 'excel') return;
     if (undoStack.length === 0) {
       notify('Không có bước nào để hoàn tác.');
       return;
@@ -194,6 +205,7 @@ export const OfficeDocsTab: React.FC = () => {
       notify('↪️ Đã làm lại trong tài liệu Word');
       return;
     }
+    if (doc.kind !== 'excel') return;
     if (redoStack.length === 0) {
       notify('Không có bước nào để làm lại.');
       return;
@@ -269,14 +281,42 @@ export const OfficeDocsTab: React.FC = () => {
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     try {
       const arrayBuffer = await file.arrayBuffer();
-      if (ext === 'docx') {
+      if (ext === 'pdf') {
+        const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
+        const blobUrl = URL.createObjectURL(blob);
+        const base64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const res = String(reader.result || '');
+            resolve(res.includes(',') ? res.split(',')[1] : '');
+          };
+          reader.onerror = () => reject(new Error('Không thể đọc dữ liệu PDF'));
+          reader.readAsDataURL(file);
+        });
+        setDoc((prev) => {
+          if (prev.kind === 'pdf') URL.revokeObjectURL(prev.blobUrl);
+          return {
+            kind: 'pdf',
+            fileName: file.name,
+            blobUrl,
+            base64,
+            sizeBytes: file.size,
+          };
+        });
+        notify(
+          `📕 Đã mở tệp PDF "${file.name}" (${(file.size / 1024).toFixed(1)} KB) — có thể xem trực tiếp hoặc bấm "Gửi AI phân tích"!`
+        );
+      } else if (ext === 'docx') {
         const htmlResult = await mammoth.convertToHtml({ arrayBuffer });
         const rawResult = await mammoth.extractRawText({ arrayBuffer });
-        setDoc({
-          kind: 'word',
-          fileName: file.name,
-          html: htmlResult.value || '<p>(Tài liệu Word trống)</p>',
-          rawText: rawResult.value || '',
+        setDoc((prev) => {
+          if (prev.kind === 'pdf') URL.revokeObjectURL(prev.blobUrl);
+          return {
+            kind: 'word',
+            fileName: file.name,
+            html: htmlResult.value || '<p>(Tài liệu Word trống)</p>',
+            rawText: rawResult.value || '',
+          };
         });
         notify(`✓ Đã mở tệp Word "${file.name}"`);
       } else if (['xlsx', 'xls', 'csv'].includes(ext)) {
@@ -301,11 +341,14 @@ export const OfficeDocsTab: React.FC = () => {
           }
           sheets[name] = padded;
         });
-        setDoc({
-          kind: 'excel',
-          fileName: file.name,
-          sheetNames: wb.SheetNames,
-          sheets,
+        setDoc((prev) => {
+          if (prev.kind === 'pdf') URL.revokeObjectURL(prev.blobUrl);
+          return {
+            kind: 'excel',
+            fileName: file.name,
+            sheetNames: wb.SheetNames,
+            sheets,
+          };
         });
         setActiveSheet(wb.SheetNames[0] || '');
         setSelectedCell({ r: 0, c: 0 });
@@ -313,7 +356,7 @@ export const OfficeDocsTab: React.FC = () => {
         setSearchTerm('');
         notify(`✓ Đã mở bảng tính "${file.name}" (${wb.SheetNames.length} sheet)`);
       } else {
-        setError('Chỉ hỗ trợ file Excel (.xlsx, .xls, .csv) hoặc Word (.docx).');
+        setError('Chỉ hỗ trợ file Excel (.xlsx, .xls, .csv), Word (.docx) hoặc PDF (.pdf).');
       }
     } catch (err: unknown) {
       setError(
@@ -526,10 +569,13 @@ export const OfficeDocsTab: React.FC = () => {
         const val = doc.sheets[activeSheet]?.[selectedCell.r]?.[selectedCell.c] ?? '';
         await navigator.clipboard.writeText(val);
         notify(`📋 Đã sao chép ô ${colIndexToLetter(selectedCell.c)}${selectedCell.r + 1}: "${val}"`);
-      } else {
+      } else if (doc.kind === 'word') {
         const text = wordEditorRef.current?.innerText || doc.rawText;
         await navigator.clipboard.writeText(text);
         notify('📋 Đã sao chép toàn bộ nội dung Word vào Clipboard');
+      } else {
+        await navigator.clipboard.writeText(doc.fileName);
+        notify(`📋 Đã sao chép tên tệp PDF "${doc.fileName}"`);
       }
     } catch {
       notify('⚠️ Trình duyệt chặn Clipboard — hãy dùng Ctrl+C.');
@@ -606,8 +652,146 @@ export const OfficeDocsTab: React.FC = () => {
     notify(`📊 Tài liệu Word hiện có ${words} từ • ${txt.length} ký tự.`);
   };
 
+  const handleExportPdf = () => {
+    setOpenMenu(null);
+    if (doc.kind === 'pdf') {
+      const a = document.createElement('a');
+      a.href = doc.blobUrl;
+      a.download = doc.fileName.endsWith('.pdf') ? doc.fileName : `${doc.fileName}.pdf`;
+      a.click();
+      notify(`📕 Đã tải xuống tệp ${doc.fileName}`);
+      return;
+    }
+
+    const escapeHtml = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
+    const ts = new Date().toLocaleString('vi-VN');
+    let bodyHtml = '';
+
+    if (doc.kind === 'excel') {
+      const rows = (doc.sheets[activeSheet] ?? []).filter(
+        (r, i) => i === 0 || r.some((c) => c.trim() !== '')
+      );
+      const tableRows = rows
+        .map((row, ri) => {
+          const cells = Array.from({ length: colCount }, (_, ci) => {
+            const val = escapeHtml(row[ci] ?? '');
+            const st = cellStyles[cellKey(ri, ci)] ?? {};
+            const bg =
+              ri === 0
+                ? '#005B58'
+                : st.bg === 'yellow'
+                ? '#FEF3C7'
+                : st.bg === 'green'
+                ? '#D1FAE5'
+                : st.bg === 'blue'
+                ? '#E0F2FE'
+                : '#FFFFFF';
+            const color = ri === 0 ? '#FFFFFF' : '#111827';
+            const weight = ri === 0 || st.bold ? '700' : '400';
+            const italic = st.italic ? 'italic' : 'normal';
+            const align = st.align || 'left';
+            const tag = ri === 0 ? 'th' : 'td';
+            return `<${tag} style="border:1px solid #CBD5E1;padding:6px 8px;background:${bg};color:${color};font-weight:${weight};font-style:${italic};text-align:${align};font-size:11px;">${val}</${tag}>`;
+          }).join('');
+          return `<tr style="break-inside:avoid;">${cells}</tr>`;
+        })
+        .join('');
+
+      bodyHtml = `
+        <div class="meta">Báo cáo bảng tính: <strong>${escapeHtml(doc.fileName)}</strong> • Sheet: <strong>${escapeHtml(activeSheet)}</strong> • Xuất lúc: ${ts}</div>
+        <table style="width:100%;border-collapse:collapse;margin-top:10px;">${tableRows}</table>
+      `;
+    } else {
+      const liveHtml = wordEditorRef.current?.innerHTML || doc.html;
+      bodyHtml = `
+        <div class="meta">Tài liệu báo cáo: <strong>${escapeHtml(doc.fileName)}</strong> • Xuất lúc: ${ts}</div>
+        <div class="doc-body">${liveHtml}</div>
+      `;
+    }
+
+    const pdfHtml = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(doc.fileName.replace(/\.[^.]+$/, ''))}.pdf</title>
+  <style>
+    @page { size: ${doc.kind === 'excel' ? 'A4 landscape' : 'A4 portrait'}; margin: 14mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body { font-family: "Segoe UI", Arial, sans-serif; color: #111827; margin: 0; padding: 0; font-size: 12px; line-height: 1.5; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #006B68; padding-bottom: 8px; margin-bottom: 12px; }
+    .brand { font-size: 15px; font-weight: 800; color: #006B68; letter-spacing: 0.3px; }
+    .meta { font-size: 11px; color: #475569; margin-bottom: 10px; }
+    .doc-body h1 { font-size: 18px; color: #004D4A; }
+    .doc-body h2 { font-size: 14px; color: #006B68; margin-top: 14px; }
+    table { page-break-inside: auto; }
+    tr { page-break-inside: avoid; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">BIDV AI COMMAND OFFICE • BÁO CÁO XUẤT PDF</div>
+    <div style="font-size:11px;color:#006B68;font-weight:700;">${ts}</div>
+  </div>
+  ${bodyHtml}
+</body>
+</html>`;
+
+    const printFrame = document.createElement('iframe');
+    printFrame.style.position = 'fixed';
+    printFrame.style.right = '0';
+    printFrame.style.bottom = '0';
+    printFrame.style.width = '0';
+    printFrame.style.height = '0';
+    printFrame.style.border = '0';
+    document.body.appendChild(printFrame);
+
+    const frameDoc = printFrame.contentWindow?.document;
+    if (frameDoc && printFrame.contentWindow) {
+      frameDoc.open();
+      frameDoc.write(pdfHtml);
+      frameDoc.close();
+      window.setTimeout(() => {
+        printFrame.contentWindow?.focus();
+        printFrame.contentWindow?.print();
+        window.setTimeout(() => {
+          if (document.body.contains(printFrame)) {
+            document.body.removeChild(printFrame);
+          }
+        }, 1200);
+      }, 250);
+      notify(
+        '📕 Đã mở hộp thoại Xuất PDF chuẩn A4 (chọn "Lưu dưới dạng PDF / Save as PDF" để lưu tệp .pdf sắc nét)!'
+      );
+    }
+  };
+
   const handleSendToAI = () => {
     setOpenMenu(null);
+    if (doc.kind === 'pdf') {
+      addTaskAttachments([
+        {
+          id: `pdf-${Date.now()}`,
+          name: doc.fileName,
+          mimeType: 'application/pdf',
+          size: doc.sizeBytes,
+          kind: 'pdf',
+          base64: doc.base64,
+        },
+      ]);
+      setTaskInput(
+        `Đọc và phân tích tệp PDF "${doc.fileName}" đính kèm, trích xuất bảng số liệu chính và lập báo cáo tổng hợp chi tiết.`
+      );
+      setSentNotice(true);
+      notify('🤖 Đã đính kèm tệp PDF gốc gửi sang đội AI (Gemini đọc trực tiếp PDF)!');
+      window.setTimeout(() => setSentNotice(false), 2600);
+      return;
+    }
+
     let textContent = '';
     if (doc.kind === 'excel') {
       const rows = (doc.sheets[activeSheet] ?? []).filter((r) =>
@@ -655,7 +839,7 @@ export const OfficeDocsTab: React.FC = () => {
   > = {
     file: [
       {
-        label: '📂 Mở tệp từ máy (.xlsx / .docx)',
+        label: '📂 Mở tệp từ máy (.xlsx / .docx / .pdf)',
         shortcut: 'Ctrl+O',
         onClick: () => {
           setOpenMenu(null);
@@ -666,14 +850,26 @@ export const OfficeDocsTab: React.FC = () => {
         label: doc.kind === 'excel' ? '📄 Tạo trang tính trống mới' : '📄 Tạo tài liệu Word trống',
         onClick: handleCreateBlank,
       },
-      {
-        label: doc.kind === 'excel' ? '💾 Tải xuống Excel (.xlsx)' : '💾 Tải xuống Word (.doc)',
-        onClick: doc.kind === 'excel' ? handleExportXlsx : handleExportWordHtml,
-        divider: true,
-      },
+      ...(doc.kind !== 'pdf'
+        ? [
+            {
+              label:
+                doc.kind === 'excel'
+                  ? '💾 Tải xuống Excel (.xlsx)'
+                  : '💾 Tải xuống Word (.doc)',
+              onClick:
+                doc.kind === 'excel' ? handleExportXlsx : handleExportWordHtml,
+              divider: true,
+            },
+          ]
+        : []),
       ...(doc.kind === 'excel'
         ? [{ label: '📊 Tải xuống CSV (.csv)', onClick: handleExportCsv }]
         : []),
+      {
+        label: '📕 Xuất báo cáo PDF (.pdf chuẩn A4)',
+        onClick: handleExportPdf,
+      },
       {
         label: '🖨️ In tài liệu hiện tại',
         shortcut: 'Ctrl+P',
@@ -931,17 +1127,21 @@ export const OfficeDocsTab: React.FC = () => {
       <input
         ref={fileRef}
         type="file"
-        accept=".xlsx,.xls,.csv,.docx"
+        accept=".xlsx,.xls,.csv,.docx,.pdf"
         onChange={handleOpenFile}
         className="hidden"
       />
 
-      {/* Google Sheets / Google Docs Style Top App Header */}
+      {/* Google Sheets / Google Docs / PDF Style Top App Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <div
             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white shadow-xs ${
-              doc.kind === 'excel' ? 'bg-[#0F9D58]' : 'bg-[#4285F4]'
+              doc.kind === 'excel'
+                ? 'bg-[#0F9D58]'
+                : doc.kind === 'pdf'
+                ? 'bg-[#D93025]'
+                : 'bg-[#4285F4]'
             }`}
           >
             {doc.kind === 'excel' ? (
@@ -958,7 +1158,7 @@ export const OfficeDocsTab: React.FC = () => {
                 onChange={(e) =>
                   setDoc((prev) => ({ ...prev, fileName: e.target.value }))
                 }
-                className="max-w-[260px] truncate rounded px-1 text-sm font-semibold text-slate-800 outline-none hover:border hover:border-slate-300 focus:border-[#006B68]"
+                className="max-w-[240px] truncate rounded px-1 text-sm font-semibold text-slate-800 outline-none hover:border hover:border-slate-300 focus:border-[#006B68]"
               />
               <div className="flex items-center rounded-full border border-slate-200 bg-slate-100 p-0.5 text-[10px]">
                 <button
@@ -982,6 +1182,20 @@ export const OfficeDocsTab: React.FC = () => {
                   }`}
                 >
                   Docs (Word)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (doc.kind !== 'pdf') fileRef.current?.click();
+                  }}
+                  className={`rounded-full px-2 py-0.5 font-bold transition ${
+                    doc.kind === 'pdf'
+                      ? 'bg-[#D93025] text-white'
+                      : 'text-slate-600 hover:text-[#D93025]'
+                  }`}
+                  title="Mở & đọc file PDF trực tiếp"
+                >
+                  PDF
                 </button>
               </div>
             </div>
@@ -1046,10 +1260,10 @@ export const OfficeDocsTab: React.FC = () => {
             className="flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
           >
             <Upload className="h-3.5 w-3.5 text-[#006B68]" />
-            <span>Mở .xlsx / .docx</span>
+            <span>Mở .xlsx / .docx / .pdf</span>
           </button>
 
-          {doc.kind === 'excel' ? (
+          {doc.kind === 'excel' && (
             <button
               type="button"
               onClick={handleExportXlsx}
@@ -1058,7 +1272,8 @@ export const OfficeDocsTab: React.FC = () => {
               <Download className="h-3.5 w-3.5" />
               <span>Tải .xlsx</span>
             </button>
-          ) : (
+          )}
+          {doc.kind === 'word' && (
             <button
               type="button"
               onClick={handleExportWordHtml}
@@ -1068,6 +1283,20 @@ export const OfficeDocsTab: React.FC = () => {
               <span>Tải .doc</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            className="flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-3 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+            title={
+              doc.kind === 'pdf'
+                ? 'Tải lại file PDF hiện tại'
+                : 'Xuất báo cáo hiện tại sang file .pdf chuẩn A4 tiếng Việt sắc nét'
+            }
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            <span>{doc.kind === 'pdf' ? 'Tải .pdf' : 'Xuất .pdf'}</span>
+          </button>
 
           <button
             type="button"
@@ -1099,8 +1328,46 @@ export const OfficeDocsTab: React.FC = () => {
         </div>
       )}
 
-      {/* ================= GOOGLE SHEETS MODE (EXCEL) ================= */}
-      {doc.kind === 'excel' ? (
+      {/* ================= GOOGLE SHEETS / PDF / GOOGLE DOCS MODE ================= */}
+      {doc.kind === 'pdf' ? (
+        <div className="flex flex-1 flex-col min-h-0">
+          <div className="mx-3 mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-full bg-[#FEE2E2]/70 px-3 py-1 text-[11px] text-rose-900">
+            <div className="flex items-center gap-2 font-semibold">
+              <span>📕 Đang xem tài liệu PDF:</span>
+              <span className="font-mono font-bold">{doc.fileName}</span>
+              <span className="rounded-full bg-white px-2 py-0.2 text-[10px] text-slate-600">
+                {(doc.sizeBytes / 1024).toFixed(1)} KB
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <a
+                href={doc.blobUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-1 rounded-full border border-rose-300 bg-white px-2.5 py-0.5 font-bold text-rose-700 hover:bg-rose-50"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>Mở tab mới</span>
+              </a>
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                className="flex items-center gap-1 rounded-full bg-[#D93025] px-2.5 py-0.5 font-bold text-white hover:brightness-95"
+              >
+                <Download className="h-3 w-3" />
+                <span>Tải .pdf</span>
+              </button>
+            </div>
+          </div>
+          <div className="mt-2 flex-1 min-h-0 overflow-hidden bg-slate-800 p-2">
+            <iframe
+              src={doc.blobUrl}
+              title={doc.fileName}
+              className="h-full w-full rounded-lg border border-slate-700 bg-white shadow-inner"
+            />
+          </div>
+        </div>
+      ) : doc.kind === 'excel' ? (
         <div className="flex flex-1 flex-col min-h-0">
           {/* Pill Formatting Toolbar */}
           <div className="mx-2 mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-full bg-[#EDF2FA] px-3 py-1 text-[11px] text-slate-700">

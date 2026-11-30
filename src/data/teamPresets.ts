@@ -8,6 +8,7 @@ export interface TeamAgentBlueprint {
   outputFile: string;
   preferHeavyModel?: boolean;
   isImageModel?: boolean;
+  isVideoModel?: boolean;
 }
 
 export interface TeamPresetDefinition {
@@ -862,6 +863,9 @@ export function pickOptimalModelForBlueprint(
   index: number,
   avail: { hasGemini: boolean; hasGroq: boolean; hasOpenRouter: boolean }
 ): AIModel {
+  if (bp.isVideoModel && avail.hasGemini) {
+    return 'Gemini Omni 1.2 Flash (Video / Hoạt họa)';
+  }
   if (bp.isImageModel && avail.hasGemini) {
     return 'Gemini Nano Banana 2.1 (Tạo Ảnh)';
   }

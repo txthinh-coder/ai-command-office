@@ -6,6 +6,10 @@
   "scripts": {
     "dev": "vite --port 5173 --host",
     "build": "tsc -b && vite build",
+    "build:server": "node scripts/build-server.mjs",
+    "build:online": "npm run build && npm run build:server",
+    "build:exe": "node scripts/build-exe.mjs",
+    "start": "node dist-server/prodServer.cjs",
     "preview": "vite preview --port 5173",
     "env:encrypt": "node scripts/env-crypto.mjs encrypt",
     "env:decrypt": "node scripts/env-crypto.mjs decrypt"

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -9,19 +9,27 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
+  ArrowDown,
   CheckCircle2,
   ClipboardList,
+  Cpu,
   ExternalLink,
+  FastForward,
   FileCode2,
+  Film,
   FolderOpen,
   GitBranch,
   Image as ImageIcon,
+  LayoutList,
+  Lock,
   Play,
   Rocket,
   Sparkles,
+  Unlock,
   X,
 } from 'lucide-react';
 import { useOfficeStore } from '../../store/useOfficeStore';
+import { AI_MODELS, AIModel } from '../../types/office';
 import { extractRunnableHtml } from '../../utils/attachments';
 import { AgentFlowNode, AgentNode } from './AgentNode';
 
@@ -30,6 +38,7 @@ const nodeTypes = {
 };
 
 export const WorkflowEditor: React.FC = () => {
+  const uiLayoutMode = useOfficeStore((s) => s.uiLayoutMode);
   const agents = useOfficeStore((s) => s.agents);
   const selectedAgentId = useOfficeStore((s) => s.selectedAgentId);
   const workflow = useOfficeStore((s) => s.workflow);
@@ -38,6 +47,11 @@ export const WorkflowEditor: React.FC = () => {
   const teamNote = useOfficeStore((s) => s.teamNote);
   const selectAgent = useOfficeStore((s) => s.selectAgent);
   const setAgentNote = useOfficeStore((s) => s.setAgentNote);
+  const setAgentModel = useOfficeStore((s) => s.setAgentModel);
+  const updateAgentProfile = useOfficeStore((s) => s.updateAgentProfile);
+  const toggleAgentLock = useOfficeStore((s) => s.toggleAgentLock);
+  const runSingleAgent = useOfficeStore((s) => s.runSingleAgent);
+  const runWorkflowFromStep = useOfficeStore((s) => s.runWorkflowFromStep);
   const setTeamNote = useOfficeStore((s) => s.setTeamNote);
   const openArtifactViewer = useOfficeStore((s) => s.openArtifactViewer);
   const openCompletedProjectFolder = useOfficeStore(
@@ -49,6 +63,10 @@ export const WorkflowEditor: React.FC = () => {
   const dismissCompletedBanner = useOfficeStore(
     (s) => s.dismissCompletedBanner
   );
+
+  const isMobile = uiLayoutMode === 'mobile';
+  const [mobileCanvasMode, setMobileCanvasMode] = useState(false);
+  const showCardList = isMobile && !mobileCanvasMode;
 
   const artifactList = useMemo(
     () => Object.values(generatedArtifacts),
@@ -123,33 +141,63 @@ export const WorkflowEditor: React.FC = () => {
   return (
     <div className="relative flex h-full w-full flex-col bg-[#F7FBFB]">
       {/* Compact White & BIDV Emerald DAG Bar */}
-      <div className="flex items-center justify-between border-b border-[#D2E6E4] bg-white px-3.5 py-2">
-        <div className="flex items-center gap-2">
-          <GitBranch className="h-4 w-4 text-[#006B68]" />
-          <span className="text-xs font-bold tracking-wide text-[#0F2F2E]">
-            Trình hiệu chỉnh quy trình (DAG Workflow Pipeline)
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D2E6E4] bg-white px-3 py-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <GitBranch className="h-4 w-4 shrink-0 text-[#006B68]" />
+          <span className="truncate text-xs font-bold tracking-wide text-[#0F2F2E]">
+            {isMobile
+              ? `Quy trình (${orderedAgents.length} bước)`
+              : 'Trình hiệu chỉnh quy trình (DAG Workflow Pipeline)'}
           </span>
           <span className="hidden sm:inline-block rounded-full border border-[#B8D8D5] bg-[#E6F4F3] px-2 py-0.5 text-[10px] font-semibold text-[#006B68]">
             {orderedAgents.length} Nhiệm vụ • Có ghi chú diễn giải
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5 text-[11px]">
+        <div className="flex items-center gap-2 text-[11px] shrink-0">
+          {isMobile && (
+            <div className="flex items-center rounded-lg border border-[#B8D8D5] bg-[#F2F9F8] p-0.5 text-[10.5px]">
+              <button
+                type="button"
+                onClick={() => setMobileCanvasMode(false)}
+                className={`flex items-center gap-1 rounded-md px-2 py-0.5 font-bold transition ${
+                  !mobileCanvasMode
+                    ? 'bg-[#006B68] text-white'
+                    : 'text-[#005B58]'
+                }`}
+              >
+                <LayoutList className="h-3 w-3" />
+                <span>Thẻ dọc</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileCanvasMode(true)}
+                className={`flex items-center gap-1 rounded-md px-2 py-0.5 font-bold transition ${
+                  mobileCanvasMode
+                    ? 'bg-[#006B68] text-white'
+                    : 'text-[#005B58]'
+                }`}
+              >
+                <GitBranch className="h-3 w-3" />
+                <span>Sơ đồ</span>
+              </button>
+            </div>
+          )}
+
           {workflow.isRunning ? (
-            <span className="flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-700">
+            <span className="flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">
               <Sparkles className="h-3 w-3 animate-pulse text-amber-500" />
-              Đang thực thi bước {Math.max(1, workflow.activeStepIndex + 1)}/
-              {orderedAgents.length}
+              Bước {Math.max(1, workflow.activeStepIndex + 1)}/{orderedAgents.length}
             </span>
           ) : completedCount === orderedAgents.length && orderedAgents.length > 0 ? (
-            <span className="rounded-full border border-[#9CD0CB] bg-[#E6F4F3] px-2.5 py-0.5 font-semibold text-[#006B68]">
-              Hoàn tất {orderedAgents.length}/{orderedAgents.length} bước
+            <span className="rounded-full border border-[#9CD0CB] bg-[#E6F4F3] px-2 py-0.5 font-semibold text-[#006B68]">
+              Xong {orderedAgents.length}/{orderedAgents.length}
             </span>
-          ) : (
+          ) : !isMobile ? (
             <span className="text-slate-500 font-medium">
               Nhấp mục Ghi chú trên từng ô để sửa diễn giải
             </span>
-          )}
+          ) : null}
         </div>
       </div>
 
@@ -247,6 +295,7 @@ export const WorkflowEditor: React.FC = () => {
           {artifactList.map((art) => {
             const isHtml = Boolean(extractRunnableHtml(art.fileName, art.content));
             const isImg = Boolean(art.imageDataUrl);
+            const isVid = Boolean(art.videoUrl);
             return (
               <button
                 key={art.fileName}
@@ -255,7 +304,9 @@ export const WorkflowEditor: React.FC = () => {
                 className="flex items-center gap-1 rounded-full border border-amber-400 bg-[#FFC62F] px-2.5 py-0.5 font-mono text-[10.5px] font-extrabold text-[#004D4A] shadow-sm transition hover:brightness-95 active:scale-95"
                 title={`Mở ${art.fileName} (tạo bởi ${art.agentName})`}
               >
-                {isImg ? (
+                {isVid ? (
+                  <Film className="h-3 w-3 shrink-0" />
+                ) : isImg ? (
                   <ImageIcon className="h-3 w-3 shrink-0" />
                 ) : isHtml ? (
                   <Play className="h-3 w-3 shrink-0 fill-current" />
@@ -269,41 +320,215 @@ export const WorkflowEditor: React.FC = () => {
         </div>
       )}
 
-      {/* React Flow Canvas */}
-      <div className="flex-1 w-full min-h-0">
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          fitView
-          fitViewOptions={{ padding: 0.16 }}
-          minZoom={0.4}
-          maxZoom={1.6}
-          nodesConnectable={false}
-          proOptions={{ hideAttribution: true }}
-        >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={18}
-            size={1.25}
-            color="#C7DFDD"
-          />
-          <Controls position="bottom-left" showInteractive={false} />
-        </ReactFlow>
-      </div>
+      {/* Mobile Vertical Stepper Cards OR React Flow Canvas */}
+      {showCardList ? (
+        <div className="flex-1 overflow-y-auto p-3 space-y-2 min-h-0">
+          {orderedAgents.map((agent, index) => {
+            const isSelected = agent.id === selectedAgentId;
+            const isWorking = agent.status === 'working';
+            const isCompleted = workflow.completedAgents.includes(agent.id);
+            const hasArt = Boolean(generatedArtifacts[agent.outputFile]);
+            return (
+              <React.Fragment key={agent.id}>
+                <div
+                  onClick={() => selectAgent(agent.id)}
+                  className={`rounded-2xl border-2 bg-white p-3 shadow-xs transition ${
+                    isWorking
+                      ? 'border-amber-400 ring-2 ring-amber-200'
+                      : isSelected
+                      ? 'border-[#006B68]'
+                      : isCompleted
+                      ? 'border-emerald-300'
+                      : 'border-[#CFE4E2]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#006B68] text-xs font-extrabold text-white">
+                        {index + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-extrabold text-[#0F2F2E]">
+                          {agent.name}
+                        </div>
+                        <div className="truncate text-[10.5px] text-slate-500">
+                          {agent.role}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
+                        isWorking
+                          ? 'animate-ping bg-amber-500'
+                          : isCompleted
+                          ? 'bg-emerald-500'
+                          : 'bg-[#00A39B]'
+                      }`}
+                    />
+                  </div>
+
+                  {/* Model Picker */}
+                  <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-[#DCEEEB] bg-[#F7FBFB] px-2 py-1">
+                    <Cpu className="h-3.5 w-3.5 shrink-0 text-[#006B68]" />
+                    <select
+                      value={agent.model}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) =>
+                        setAgentModel(agent.id, e.target.value as AIModel)
+                      }
+                      className="w-full bg-transparent text-[11px] font-semibold text-[#00524F] outline-none"
+                    >
+                      {AI_MODELS.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={workflow.isRunning}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runSingleAgent(agent.id);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[#B8D8D5] bg-white py-1.5 text-[11px] font-bold text-[#005B58] hover:bg-[#E6F4F3] disabled:opacity-50"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      <span>Chạy riêng</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={workflow.isRunning}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runWorkflowFromStep(index);
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-[#B8D8D5] bg-white py-1.5 text-[11px] font-bold text-[#005B58] hover:bg-[#E6F4F3] disabled:opacity-50"
+                    >
+                      <FastForward className="h-3 w-3" />
+                      <span>Từ bước {index + 1}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleAgentLock(agent.id);
+                      }}
+                      className={`rounded-lg border px-2.5 py-1.5 transition ${
+                        agent.locked
+                          ? 'border-amber-400 bg-amber-50 text-amber-700'
+                          : 'border-[#B8D8D5] bg-white text-slate-500'
+                      }`}
+                      title={agent.locked ? 'Mở khóa node' : 'Khóa kết quả node'}
+                    >
+                      {agent.locked ? (
+                        <Lock className="h-3.5 w-3.5" />
+                      ) : (
+                        <Unlock className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Editable Note */}
+                  <div className="mt-2 rounded-lg border border-[#DCEEEB] bg-[#F8FCFC] p-2">
+                    <div className="mb-1 text-[10px] font-bold uppercase text-[#006B68]">
+                      Ghi chú nhiệm vụ
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={agent.note}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setAgentNote(agent.id, e.target.value)}
+                      className="w-full resize-none bg-transparent text-[11.5px] leading-snug text-[#0F2F2E] outline-none"
+                    />
+                  </div>
+
+                  {/* Footer: Status & Editable Output File */}
+                  <div
+                    className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px]"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <span className="font-semibold text-slate-500">
+                      {isWorking
+                        ? '⚡ Đang xử lý...'
+                        : isCompleted
+                        ? '✅ Hoàn thành'
+                        : 'Chờ tác vụ'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {hasArt && (
+                        <button
+                          type="button"
+                          onClick={() => openArtifactViewer(agent.outputFile)}
+                          className="rounded-md border border-amber-400 bg-[#FFC62F] px-2 py-0.5 font-mono font-extrabold text-[#004D4A]"
+                        >
+                          📄 Xem
+                        </button>
+                      )}
+                      <input
+                        type="text"
+                        value={agent.outputFile}
+                        onChange={(e) =>
+                          updateAgentProfile(agent.id, {
+                            outputFile: e.target.value,
+                          })
+                        }
+                        title="Đổi tên / định dạng file kết quả (.mp4, .png, .html, .csv, .md...)"
+                        className="w-32 rounded-md border border-[#CFE4E2] bg-[#F7FBFB] px-2 py-0.5 text-right font-mono text-[10.5px] text-[#00524F] outline-none focus:border-[#006B68] focus:bg-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {index < orderedAgents.length - 1 && (
+                  <div className="flex justify-center py-0.5 text-[#006B68]/60">
+                    <ArrowDown className="h-4 w-4" />
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="flex-1 w-full min-h-0">
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            fitView
+            fitViewOptions={{ padding: 0.16 }}
+            minZoom={0.4}
+            maxZoom={1.6}
+            nodesConnectable={false}
+            proOptions={{ hideAttribution: true }}
+          >
+            <Background
+              variant={BackgroundVariant.Dots}
+              gap={18}
+              size={1.25}
+              color="#C7DFDD"
+            />
+            <Controls position="bottom-left" showInteractive={false} />
+          </ReactFlow>
+        </div>
+      )}
 
       {/* Team Mission Note Bar Pinned Below DAG Pipeline */}
-      <div className="flex shrink-0 items-center gap-2 border-t border-[#D2E6E4] bg-white px-3.5 py-2">
-        <div className="flex shrink-0 items-center gap-1.5 rounded-md bg-[#E6F4F3] px-2 py-1 text-[10.5px] font-bold text-[#005B58]">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-[#D2E6E4] bg-white px-3 py-2">
+        <div className="flex shrink-0 items-center gap-1 rounded-md bg-[#E6F4F3] px-2 py-1 text-[10.5px] font-bold text-[#005B58]">
           <ClipboardList className="h-3.5 w-3.5 text-[#006B68]" />
-          <span>Ghi chú nhiệm vụ Team:</span>
+          <span>{isMobile ? 'Team:' : 'Ghi chú nhiệm vụ Team:'}</span>
         </div>
         <input
           type="text"
           value={teamNote}
           onChange={(e) => setTeamNote(e.target.value)}
-          placeholder="Nhập ghi chú nhiệm vụ chung của cả đội hình (VD: phạm vi chi nhánh, SLA, tiêu chuẩn bảo mật)..."
-          className="flex-1 rounded-lg border border-[#CCE3E1] bg-[#F8FCFC] px-2.5 py-1 text-xs font-medium text-[#0F2F2E] outline-none transition focus:border-[#006B68] focus:bg-white"
+          placeholder="Nhập ghi chú nhiệm vụ chung của cả đội hình..."
+          className="min-w-[140px] flex-1 rounded-lg border border-[#CCE3E1] bg-[#F8FCFC] px-2.5 py-1 text-xs font-medium text-[#0F2F2E] outline-none transition focus:border-[#006B68] focus:bg-white"
         />
       </div>
     </div>

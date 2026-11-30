@@ -51,10 +51,10 @@ export function buildCubiclePlacements(
   const rows = Math.ceil(count / cols);
 
   const xMin = cols === 4 ? -8.4 : -7.0;
-  const xMax = cols === 4 ? 1.1 : 0.6;
-  const zMin = rows <= 2 ? -2.7 : -4.2;
-  const zMax = rows <= 2 ? 2.5 : 4.2;
-  const scale = cols === 4 ? 0.82 : rows >= 3 ? 0.88 : 1.0;
+  const xMax = cols === 4 ? 0.9 : 0.4;
+  const zMin = rows <= 2 ? -3.6 : -4.4;
+  const zMax = rows <= 2 ? 1.2 : 1.8;
+  const scale = cols === 4 ? 0.8 : rows >= 3 ? 0.86 : 0.96;
 
   return agentIds.map((agentId, index) => {
     const col = index % cols;

@@ -8,6 +8,7 @@ import {
   FileText,
   FolderKanban,
   FolderOpen,
+  HelpCircle,
   KeyRound,
   Loader2,
   Lock,
@@ -41,7 +42,13 @@ const ZONE_TEXT: Record<ZoneType, string> = {
   lounge: 'Phòng uống bia',
 };
 
-export const ControlSidebar: React.FC = () => {
+interface ControlSidebarProps {
+  mobileSection?: 'all' | 'control' | 'log';
+}
+
+export const ControlSidebar: React.FC<ControlSidebarProps> = ({
+  mobileSection = 'all',
+}) => {
   const sidebarTab = useOfficeStore((s) => s.sidebarTab);
   const agents = useOfficeStore((s) => s.agents);
   const selectedAgentId = useOfficeStore((s) => s.selectedAgentId);
@@ -84,6 +91,7 @@ export const ControlSidebar: React.FC = () => {
   const stopWorkflow = useOfficeStore((s) => s.stopWorkflow);
   const clearLogs = useOfficeStore((s) => s.clearLogs);
   const setApiModalOpen = useOfficeStore((s) => s.setApiModalOpen);
+  const setHelpModalOpen = useOfficeStore((s) => s.setHelpModalOpen);
   const openArtifactViewer = useOfficeStore((s) => s.openArtifactViewer);
   const setChatPanelOpen = useOfficeStore((s) => s.setChatPanelOpen);
   const toggleAutoSaveLogs = useOfficeStore((s) => s.toggleAutoSaveLogs);
@@ -115,67 +123,73 @@ export const ControlSidebar: React.FC = () => {
   const selectedAgent =
     agents.find((a) => a.id === selectedAgentId) ?? agents[0];
 
+  const isMobileLogOnly = mobileSection === 'log';
+  const isMobileControlOnly = mobileSection === 'control';
+
   return (
     <aside className="flex h-full w-full flex-col bg-white text-[#0F2F2E]">
-      {/* Panel Top Switcher: Điều phối vs Quản lý Robot AI */}
-      <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[#CFE4E2] bg-[#F2F8F7] px-2 py-1.5">
-        <div className="grid flex-1 grid-cols-2 gap-1">
-          <button
-            type="button"
-            onClick={() => setSidebarTab('control')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-1 text-[11px] font-bold transition ${
-              sidebarTab === 'control'
-                ? 'bg-[#006B68] text-white shadow-sm'
-                : 'text-[#005B58] hover:bg-white'
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Điều phối</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSidebarTab('agents')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-1 text-[11px] font-bold transition ${
-              sidebarTab === 'agents'
-                ? 'bg-[#006B68] text-white shadow-sm'
-                : 'text-[#005B58] hover:bg-white'
-            }`}
-          >
-            <Bot className="h-3.5 w-3.5" />
-            <span>Nhân sự AI</span>
-            <span
-              className={`rounded-full px-1.5 py-0.2 text-[9.5px] font-bold ${
-                sidebarTab === 'agents'
-                  ? 'bg-[#FFC62F] text-[#004D4A]'
-                  : 'bg-[#D6ECEA] text-[#005B58]'
+      {/* Panel Top Switcher: Điều phối vs Quản lý Robot AI (hidden in mobile Log-only view) */}
+      {!isMobileLogOnly && (
+        <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[#CFE4E2] bg-[#F2F8F7] px-2 py-1.5">
+          <div className="grid flex-1 grid-cols-2 gap-1">
+            <button
+              type="button"
+              onClick={() => setSidebarTab('control')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                sidebarTab === 'control'
+                  ? 'bg-[#006B68] text-white shadow-sm'
+                  : 'text-[#005B58] hover:bg-white'
               }`}
             >
-              {agents.length}
-            </span>
-          </button>
-        </div>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Điều phối</span>
+            </button>
 
-        {!isChatPanelOpen && (
-          <button
-            type="button"
-            onClick={() => setChatPanelOpen(true)}
-            className="flex shrink-0 items-center gap-1 rounded-lg border border-[#B8D8D5] bg-white px-2 py-1 text-[10px] font-bold text-[#006B68] transition hover:bg-[#006B68] hover:text-white"
-            title="Mở khung Chat Nhân viên song song bên phải"
-          >
-            <MessageSquareText className="h-3 w-3" />
-            <span>Chat</span>
-          </button>
-        )}
-      </div>
+            <button
+              type="button"
+              onClick={() => setSidebarTab('agents')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                sidebarTab === 'agents'
+                  ? 'bg-[#006B68] text-white shadow-sm'
+                  : 'text-[#005B58] hover:bg-white'
+              }`}
+            >
+              <Bot className="h-3.5 w-3.5" />
+              <span>Nhân sự AI</span>
+              <span
+                className={`rounded-full px-1.5 py-0.2 text-[9.5px] font-bold ${
+                  sidebarTab === 'agents'
+                    ? 'bg-[#FFC62F] text-[#004D4A]'
+                    : 'bg-[#D6ECEA] text-[#005B58]'
+                }`}
+              >
+                {agents.length}
+              </span>
+            </button>
+          </div>
+
+          {!isChatPanelOpen && !isMobileControlOnly && (
+            <button
+              type="button"
+              onClick={() => setChatPanelOpen(true)}
+              className="flex shrink-0 items-center gap-1 rounded-lg border border-[#B8D8D5] bg-white px-2 py-1 text-[10px] font-bold text-[#006B68] transition hover:bg-[#006B68] hover:text-white"
+              title="Mở khung Chat Nhân viên song song bên phải"
+            >
+              <MessageSquareText className="h-3 w-3" />
+              <span>Chat</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Tab 2: Manage Robots (Add / Remove / Rename / Per-robot Log) */}
-      {sidebarTab === 'agents' ? (
+      {!isMobileLogOnly && sidebarTab === 'agents' ? (
         <AgentManagerTab />
       ) : (
         <>
-          {/* Tab 1: Scrollable upper controls */}
-          <div className="flex-1 space-y-2.5 overflow-y-auto p-3 min-h-0">
+          {/* Tab 1: Scrollable upper controls (hidden in mobile Log-only view) */}
+          {!isMobileLogOnly && (
+            <div className="flex-1 space-y-2.5 overflow-y-auto p-3 min-h-0">
             {/* 1. Project & AI Model Config */}
             <section className="rounded-xl border border-[#D4E7E5] bg-[#F7FBFB] p-2.5 shadow-[0_1px_2px_rgba(0,107,104,0.04)]">
               <div className="mb-1.5 flex items-center justify-between gap-1">
@@ -408,9 +422,20 @@ export const ControlSidebar: React.FC = () => {
             {/* 3. Task Dispatcher */}
             <section className="rounded-xl border border-[#D4E7E5] bg-[#F7FBFB] p-2.5 shadow-[0_1px_2px_rgba(0,107,104,0.04)]">
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#006B68]">
-                  Khung Giao Việc
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#006B68]">
+                    Khung Giao Việc
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setHelpModalOpen(true)}
+                    className="flex h-4 w-4 items-center justify-center rounded-full border border-[#B8D8D5] bg-white text-[#006B68] transition hover:border-[#006B68] hover:bg-[#006B68] hover:text-white"
+                    title="Mở Hướng dẫn phân giao việc chuẩn & Mẫu lệnh 1-Click"
+                    aria-label="Hướng dẫn phân giao việc"
+                  >
+                    <HelpCircle className="h-3 w-3" />
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => setApiModalOpen(true)}
@@ -448,7 +473,7 @@ export const ControlSidebar: React.FC = () => {
                   ref={taskFileInputRef}
                   type="file"
                   multiple
-                  accept="image/*,.pdf,.txt,.md,.json,.yaml,.yml,.csv,.log,.html,.htm,.css,.js,.ts,.tsx,.py,.sql,.xml,.sh,.bat,.ps1"
+                  accept="image/*,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.pdf,.txt,.md,.json,.yaml,.yml,.csv,.log,.html,.htm,.css,.js,.ts,.tsx,.py,.sql,.xml,.sh,.bat,.ps1"
                   onChange={handleTaskFileSelect}
                   className="hidden"
                 />
@@ -456,10 +481,10 @@ export const ControlSidebar: React.FC = () => {
                   type="button"
                   onClick={() => taskFileInputRef.current?.click()}
                   className="flex items-center gap-1 rounded-md border border-[#B8D8D5] bg-white px-2 py-1 text-[10px] font-bold text-[#006B68] transition hover:bg-[#E6F4F3]"
-                  title="Đính kèm ảnh (PNG/JPG), PDF, mã nguồn, log, YAML, JSON để AI phân tích"
+                  title="Đính kèm ảnh (PNG/JPG), Video (.mp4 cho Gemini Omni 1.2 Flash), PDF, mã nguồn, log..."
                 >
                   <Paperclip className="h-3 w-3" />
-                  <span>Đính kèm File/Ảnh</span>
+                  <span>Đính kèm File/Ảnh/Video</span>
                   {taskAttachments.length > 0 && (
                     <span className="rounded-full bg-[#006B68] px-1.5 text-[9px] text-white">
                       {taskAttachments.length}
@@ -701,22 +726,30 @@ export const ControlSidebar: React.FC = () => {
                 </div>
               )}
             </section>
-          </div>
+            </div>
+          )}
 
-          {/* Draggable Horizontal Splitter for Live Activity Log */}
-          <ResizeHandle
-            direction="vertical"
-            onDrag={(dy) =>
-              setLogHeight((h) => Math.max(95, Math.min(420, h - dy)))
-            }
-            onReset={() => setLogHeight(175)}
-            title="Kéo lên/xuống để chỉnh chiều cao Nhật ký hoạt động (nhấp đúp để đặt lại)"
-          />
+          {/* Draggable Horizontal Splitter for Live Activity Log (desktop only) */}
+          {mobileSection === 'all' && (
+            <ResizeHandle
+              direction="vertical"
+              onDrag={(dy) =>
+                setLogHeight((h) => Math.max(95, Math.min(420, h - dy)))
+              }
+              onReset={() => setLogHeight(175)}
+              title="Kéo lên/xuống để chỉnh chiều cao Nhật ký hoạt động (nhấp đúp để đặt lại)"
+            />
+          )}
 
           {/* 4. Live Activity Log Panel */}
+          {!isMobileControlOnly && (
           <section
-            style={{ height: `${logHeight}px` }}
-            className="flex shrink-0 flex-col bg-[#F2F8F7]"
+            style={isMobileLogOnly ? undefined : { height: `${logHeight}px` }}
+            className={
+              isMobileLogOnly
+                ? 'flex flex-1 min-h-0 flex-col bg-[#F2F8F7]'
+                : 'flex shrink-0 flex-col bg-[#F2F8F7]'
+            }
           >
             <div className="flex items-center justify-between gap-1 border-b border-[#D7E9E7] bg-white px-2.5 py-1.5">
               <div className="flex items-center gap-1 min-w-0 text-[11px] font-bold text-[#006B68]">
@@ -857,6 +890,7 @@ export const ControlSidebar: React.FC = () => {
               <div ref={logEndRef} />
             </div>
           </section>
+          )}
         </>
       )}
     </aside>

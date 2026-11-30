@@ -10,6 +10,7 @@ import {
   ExecutionMode,
   GeneratedArtifact,
   LogEntry,
+  MobileTab,
   OfficeDisplayMode,
   OfficeStateSnapshot,
   OfficeTheme,
@@ -18,6 +19,7 @@ import {
   SidebarTab,
   TeamPresetId,
   TokenUsageInfo,
+  UiLayoutMode,
   UsageRecord,
   ViewMode,
   WorkflowState,
@@ -357,7 +359,21 @@ const STORAGE_KEY_MODE = 'bidv_ai_office_exec_mode';
 const STORAGE_KEY_USAGE = 'bidv_ai_office_usage_records_v1';
 const STORAGE_KEY_QUOTA = 'bidv_ai_office_quota_limits_v1';
 const STORAGE_KEY_DISPLAY_MODE = 'bidv_ai_office_display_mode';
+const STORAGE_KEY_LAYOUT_MODE = 'bidv_ai_office_layout_mode_v1';
 const STORAGE_KEY_AUTO_LOG = 'bidv_ai_office_auto_save_logs';
+
+function detectInitialLayoutMode(): UiLayoutMode {
+  const saved = safeGetStorage(STORAGE_KEY_LAYOUT_MODE, '');
+  if (saved === 'mobile' || saved === 'desktop') return saved;
+  if (typeof window !== 'undefined') {
+    const isNarrow = window.innerWidth < 900;
+    const isTouchPhone =
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches) &&
+      Math.min(window.innerWidth, window.innerHeight) < 640;
+    if (isNarrow || isTouchPhone) return 'mobile';
+  }
+  return 'desktop';
+}
 const STORAGE_KEY_AGENTS = 'bidv_ai_office_custom_agents_v1';
 const STORAGE_KEY_CONTEXT_MODE = 'bidv_ai_office_context_mode';
 const STORAGE_KEY_TEAM_NOTE = 'bidv_ai_office_team_note';
@@ -585,6 +601,8 @@ const ZONE_LABELS: Record<ZoneType, string> = {
 
 interface OfficeStore {
   viewMode: ViewMode;
+  uiLayoutMode: UiLayoutMode;
+  mobileTab: MobileTab;
   officeDisplayMode: OfficeDisplayMode;
   officeTheme: OfficeTheme;
   showBadges: boolean;
@@ -640,11 +658,14 @@ interface OfficeStore {
 
   // Settings & Token Usage Quota state
   isSettingsModalOpen: boolean;
+  isHelpModalOpen: boolean;
   usageRecords: UsageRecord[];
   quotaLimits: QuotaLimits;
   latestProviderRateLimits: Record<string, NonNullable<TokenUsageInfo['rateLimit']>>;
 
   setViewMode: (mode: ViewMode) => void;
+  setUiLayoutMode: (mode: UiLayoutMode) => void;
+  setMobileTab: (tab: MobileTab) => void;
   setOfficeDisplayMode: (mode: OfficeDisplayMode) => void;
   setContextMode: (mode: ContextMode) => void;
   setTeamNote: (note: string) => void;
@@ -694,6 +715,7 @@ interface OfficeStore {
   setChatPanelOpen: (open: boolean) => void;
   toggleChatPanel: () => void;
   setSettingsModalOpen: (open: boolean) => void;
+  setHelpModalOpen: (open: boolean) => void;
   recordTokenUsage: (
     usage: TokenUsageInfo | undefined,
     meta: { agentName?: string; source: 'workflow' | 'chat' | 'test' }
@@ -724,14 +746,14 @@ interface OfficeStore {
 
   setExecutionMode: (mode: ExecutionMode) => void;
   setApiSettings: (settings: {
-    geminiApiKey: string;
-    githubToken: string;
-    groqApiKey: string;
-    openRouterApiKey: string;
-    nvidiaApiKey: string;
-    mistralApiKey: string;
-    cloudflareAccountId: string;
-    cloudflareApiToken: string;
+    geminiApiKey?: string;
+    githubToken?: string;
+    groqApiKey?: string;
+    openRouterApiKey?: string;
+    nvidiaApiKey?: string;
+    mistralApiKey?: string;
+    cloudflareAccountId?: string;
+    cloudflareApiToken?: string;
     ollamaUrl: string;
     ollamaModel: string;
   }) => Promise<void>;
@@ -746,6 +768,8 @@ interface OfficeStore {
 
 export const useOfficeStore = create<OfficeStore>((set, get) => ({
   viewMode: 'split',
+  uiLayoutMode: detectInitialLayoutMode(),
+  mobileTab: 'office',
   officeDisplayMode:
     safeGetStorage(STORAGE_KEY_DISPLAY_MODE, '3d') === '2d' ? '2d' : '3d',
   officeTheme: 'light',
@@ -820,11 +844,19 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
   chatLoadingAgentId: null,
 
   isSettingsModalOpen: false,
+  isHelpModalOpen: false,
   usageRecords: safeLoadUsageRecords(),
   quotaLimits: safeLoadQuotaLimits(),
   latestProviderRateLimits: {},
 
   setViewMode: (viewMode) => set({ viewMode }),
+
+  setUiLayoutMode: (uiLayoutMode) => {
+    safeSetStorage(STORAGE_KEY_LAYOUT_MODE, uiLayoutMode);
+    set({ uiLayoutMode });
+  },
+
+  setMobileTab: (mobileTab) => set({ mobileTab }),
 
   setOfficeDisplayMode: (officeDisplayMode) => {
     safeSetStorage(STORAGE_KEY_DISPLAY_MODE, officeDisplayMode);
@@ -1251,6 +1283,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
         const isLast = idx === data.agents!.length - 1;
         const isHtml = /\.html?$/i.test(a.outputFile);
         const isImg = /\.(png|jpg|jpeg|webp)$/i.test(a.outputFile);
+        const isVid = /\.(mp4|webm|mov)$/i.test(a.outputFile);
         const bp = {
           id: `auto-${idx + 1}`,
           name: a.name,
@@ -1259,6 +1292,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
           outputFile: a.outputFile,
           preferHeavyModel: idx === 0 || isLast || isHtml,
           isImageModel: isImg,
+          isVideoModel: isVid,
         };
         return {
           id: `auto-${Date.now()}-${idx + 1}`,
@@ -1337,6 +1371,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
             agentName: a.agentName,
             content: a.content,
             imageDataUrl: a.imageDataUrl,
+            videoUrl: a.videoUrl,
             mimeType: a.mimeType,
           })),
         }),
@@ -1578,13 +1613,33 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
     set((s) => {
       const nextAgents = s.agents.map((a) => {
         if (a.id !== id) return a;
+        const nextOutputFile =
+          updates.outputFile !== undefined ? updates.outputFile.trim() || a.outputFile : a.outputFile;
+        let nextModel = a.model;
+        if (updates.outputFile !== undefined) {
+          if (/\.(mp4|webm|mov)$/i.test(nextOutputFile)) {
+            nextModel = 'Gemini Omni 1.2 Flash (Video / Hoạt họa)';
+          } else if (/\.(png|jpg|jpeg|webp)$/i.test(nextOutputFile)) {
+            if (
+              !nextModel.includes('Tạo Ảnh') &&
+              !nextModel.includes('Image')
+            ) {
+              nextModel = 'Gemini Nano Banana 2.1 (Tạo Ảnh)';
+            }
+          } else if (
+            nextModel.includes('Video / Hoạt họa') ||
+            nextModel.includes('Tạo Ảnh')
+          ) {
+            nextModel = 'Gemini 4 Neon';
+          }
+        }
         return {
           ...a,
           name: updates.name !== undefined ? updates.name : a.name,
           role: updates.role !== undefined ? updates.role : a.role,
           note: updates.note !== undefined ? updates.note : a.note,
-          outputFile:
-            updates.outputFile !== undefined ? updates.outputFile : a.outputFile,
+          outputFile: nextOutputFile,
+          model: nextModel,
           actionSummary: updates.note !== undefined ? updates.note : a.actionSummary,
         };
       });
@@ -1726,6 +1781,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
   toggleChatPanel: () => set((s) => ({ isChatPanelOpen: !s.isChatPanelOpen })),
 
   setSettingsModalOpen: (isSettingsModalOpen) => set({ isSettingsModalOpen }),
+  setHelpModalOpen: (isHelpModalOpen) => set({ isHelpModalOpen }),
 
   recordTokenUsage: (usage, meta) => {
     if (!usage) return;
@@ -1948,6 +2004,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
         const data = (await res.json()) as {
           reply?: string;
           imageDataUrl?: string;
+          videoUrl?: string;
           mimeType?: string;
           resolvedModel?: string;
           usage?: TokenUsageInfo;
@@ -1968,6 +2025,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
           role: 'assistant',
           content: data.reply || 'Mình đã tiếp nhận yêu cầu của bạn.',
           imageDataUrl: data.imageDataUrl,
+          videoUrl: data.videoUrl,
           timestamp: nowTimeString(),
           model: `${agent.model}${data.resolvedModel ? ` (${data.resolvedModel})` : ''}`,
           isLive: true,
@@ -2187,44 +2245,61 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
     ollamaUrl,
     ollamaModel,
   }) => {
-    const cleanGemini = geminiApiKey.trim();
-    const cleanGithub = githubToken.trim();
-    const cleanGroq = groqApiKey.trim();
-    const cleanOpenRouter = openRouterApiKey.trim();
-    const cleanNvidia = nvidiaApiKey.trim();
-    const cleanMistral = mistralApiKey.trim();
-    const cleanCfAcc = cloudflareAccountId.trim();
-    const cleanCfTok = cloudflareApiToken.trim();
+    const cleanGemini =
+      geminiApiKey !== undefined ? geminiApiKey.trim() : undefined;
+    const cleanGithub =
+      githubToken !== undefined ? githubToken.trim() : undefined;
+    const cleanGroq = groqApiKey !== undefined ? groqApiKey.trim() : undefined;
+    const cleanOpenRouter =
+      openRouterApiKey !== undefined ? openRouterApiKey.trim() : undefined;
+    const cleanNvidia =
+      nvidiaApiKey !== undefined ? nvidiaApiKey.trim() : undefined;
+    const cleanMistral =
+      mistralApiKey !== undefined ? mistralApiKey.trim() : undefined;
+    const cleanCfAcc =
+      cloudflareAccountId !== undefined
+        ? cloudflareAccountId.trim()
+        : undefined;
+    const cleanCfTok =
+      cloudflareApiToken !== undefined ? cloudflareApiToken.trim() : undefined;
     const cleanOllama = ollamaUrl.trim() || 'http://localhost:11434';
     const cleanOllamaModel = ollamaModel.trim() || 'qwen2.5';
-    safeSetStorage(STORAGE_KEY_API, cleanGemini);
-    safeSetStorage(STORAGE_KEY_GITHUB, cleanGithub);
-    safeSetStorage(STORAGE_KEY_GROQ, cleanGroq);
-    safeSetStorage(STORAGE_KEY_OPENROUTER, cleanOpenRouter);
-    safeSetStorage(STORAGE_KEY_NVIDIA, cleanNvidia);
-    safeSetStorage(STORAGE_KEY_MISTRAL, cleanMistral);
-    safeSetStorage(STORAGE_KEY_CF_ACCOUNT, cleanCfAcc);
-    safeSetStorage(STORAGE_KEY_CF_TOKEN, cleanCfTok);
+
+    if (cleanGemini !== undefined) safeSetStorage(STORAGE_KEY_API, cleanGemini);
+    if (cleanGithub !== undefined) safeSetStorage(STORAGE_KEY_GITHUB, cleanGithub);
+    if (cleanGroq !== undefined) safeSetStorage(STORAGE_KEY_GROQ, cleanGroq);
+    if (cleanOpenRouter !== undefined)
+      safeSetStorage(STORAGE_KEY_OPENROUTER, cleanOpenRouter);
+    if (cleanNvidia !== undefined) safeSetStorage(STORAGE_KEY_NVIDIA, cleanNvidia);
+    if (cleanMistral !== undefined)
+      safeSetStorage(STORAGE_KEY_MISTRAL, cleanMistral);
+    if (cleanCfAcc !== undefined)
+      safeSetStorage(STORAGE_KEY_CF_ACCOUNT, cleanCfAcc);
+    if (cleanCfTok !== undefined)
+      safeSetStorage(STORAGE_KEY_CF_TOKEN, cleanCfTok);
     safeSetStorage(STORAGE_KEY_OLLAMA, cleanOllama);
     safeSetStorage(STORAGE_KEY_OLLAMA_MODEL, cleanOllamaModel);
 
     let savedToDotEnv = false;
     try {
+      const payload: Record<string, string> = {
+        ollamaUrl: cleanOllama,
+        ollamaModel: cleanOllamaModel,
+      };
+      if (cleanGemini !== undefined) payload.geminiApiKey = cleanGemini;
+      if (cleanGithub !== undefined) payload.githubToken = cleanGithub;
+      if (cleanGroq !== undefined) payload.groqApiKey = cleanGroq;
+      if (cleanOpenRouter !== undefined)
+        payload.openRouterApiKey = cleanOpenRouter;
+      if (cleanNvidia !== undefined) payload.nvidiaApiKey = cleanNvidia;
+      if (cleanMistral !== undefined) payload.mistralApiKey = cleanMistral;
+      if (cleanCfAcc !== undefined) payload.cloudflareAccountId = cleanCfAcc;
+      if (cleanCfTok !== undefined) payload.cloudflareApiToken = cleanCfTok;
+
       const res = await fetch('/api/save-env', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          geminiApiKey: cleanGemini,
-          githubToken: cleanGithub,
-          groqApiKey: cleanGroq,
-          openRouterApiKey: cleanOpenRouter,
-          nvidiaApiKey: cleanNvidia,
-          mistralApiKey: cleanMistral,
-          cloudflareAccountId: cleanCfAcc,
-          cloudflareApiToken: cleanCfTok,
-          ollamaUrl: cleanOllama,
-          ollamaModel: cleanOllamaModel,
-        }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) {
         const data = (await res.json()) as {
@@ -2253,14 +2328,17 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
     }
 
     set((s) => ({
-      geminiApiKey: cleanGemini,
-      githubToken: cleanGithub,
-      groqApiKey: cleanGroq,
-      openRouterApiKey: cleanOpenRouter,
-      nvidiaApiKey: cleanNvidia,
-      mistralApiKey: cleanMistral,
-      cloudflareAccountId: cleanCfAcc,
-      cloudflareApiToken: cleanCfTok,
+      geminiApiKey: cleanGemini !== undefined ? cleanGemini : s.geminiApiKey,
+      githubToken: cleanGithub !== undefined ? cleanGithub : s.githubToken,
+      groqApiKey: cleanGroq !== undefined ? cleanGroq : s.groqApiKey,
+      openRouterApiKey:
+        cleanOpenRouter !== undefined ? cleanOpenRouter : s.openRouterApiKey,
+      nvidiaApiKey: cleanNvidia !== undefined ? cleanNvidia : s.nvidiaApiKey,
+      mistralApiKey: cleanMistral !== undefined ? cleanMistral : s.mistralApiKey,
+      cloudflareAccountId:
+        cleanCfAcc !== undefined ? cleanCfAcc : s.cloudflareAccountId,
+      cloudflareApiToken:
+        cleanCfTok !== undefined ? cleanCfTok : s.cloudflareApiToken,
       ollamaUrl: cleanOllama,
       ollamaModel: cleanOllamaModel,
       logs: [
@@ -2372,8 +2450,8 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
             content: isTargetHtml
               ? art.content.slice(0, 3500)
               : currState.contextMode === 'compact'
-              ? art.content.slice(0, 700)
-              : art.content.slice(0, 1400),
+              ? art.content.slice(0, 900)
+              : art.content.slice(0, 1800),
           });
         }
       }
@@ -2503,6 +2581,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
           const data = (await res.json()) as {
             content?: string;
             imageDataUrl?: string;
+            videoUrl?: string;
             mimeType?: string;
             resolvedModel?: string;
             usage?: TokenUsageInfo;
@@ -2526,6 +2605,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
             model: `${freshAgent.model}${data.resolvedModel ? ` (${data.resolvedModel})` : ''}`,
             content: outputContent,
             imageDataUrl: data.imageDataUrl,
+            videoUrl: data.videoUrl,
             mimeType: data.mimeType,
             createdAt: nowTimeString(),
             isLive: true,
@@ -2932,7 +3012,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
           const prevAgent = index > 0 ? orderedAgents[index - 1] : null;
           const incomingEdgeId = prevAgent ? `edge-${prevAgent.id}-${agent.id}` : null;
 
-          // Build context respecting contextMode (always pass full prior context to .html final builder!)
+          // Build context respecting contextMode (always pass rich prior context so downstream robots stay accurate!)
           const isHtmlStep = /\.html?$/i.test(agent.outputFile);
           const contextForCall = isHtmlStep
             ? allCollectedOutputs.map((o) => ({
@@ -2942,11 +3022,11 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
             : latestState.contextMode === 'compact'
             ? allCollectedOutputs.slice(-1).map((o) => ({
                 ...o,
-                content: o.content.slice(0, 700),
+                content: o.content.slice(0, 900),
               }))
             : allCollectedOutputs.map((o) => ({
                 ...o,
-                content: o.content.slice(0, 1200),
+                content: o.content.slice(0, 1800),
               }));
 
           // Move agent to desk & activate node
@@ -3016,6 +3096,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
             const data = (await res.json()) as {
               content?: string;
               imageDataUrl?: string;
+              videoUrl?: string;
               mimeType?: string;
               resolvedModel?: string;
               usage?: TokenUsageInfo;
@@ -3050,6 +3131,7 @@ export const useOfficeStore = create<OfficeStore>((set, get) => ({
               model: `${agent.model}${data.resolvedModel ? ` (${data.resolvedModel})` : ''}`,
               content: outputContent,
               imageDataUrl: data.imageDataUrl,
+              videoUrl: data.videoUrl,
               mimeType: data.mimeType,
               createdAt: nowTimeString(),
               isLive: true,

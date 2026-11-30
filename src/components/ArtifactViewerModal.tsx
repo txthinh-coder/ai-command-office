@@ -243,6 +243,23 @@ export const ArtifactViewerModal: React.FC = () => {
               />
             </div>
           )}
+          {artifact.videoUrl && (
+            <div className="mb-3 flex flex-col items-center justify-center gap-2 rounded-xl border border-[#D4E7E5] bg-white p-4">
+              <video
+                controls
+                src={artifact.videoUrl}
+                className="max-h-[54vh] w-full max-w-2xl rounded-lg border border-[#DCEEEB] bg-black shadow-md"
+              />
+              <a
+                href={artifact.videoUrl}
+                download={`${artifact.agentName.toLowerCase()}_omni_video.mp4`}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#006B68] px-3 py-1.5 text-xs font-bold text-[#FFC62F] shadow-sm hover:bg-[#005552]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Tải video kết quả (.mp4)</span>
+              </a>
+            </div>
+          )}
 
           {runnableHtml && viewTab === 'preview' && !isEditing ? (
             <div className="overflow-hidden rounded-xl border-2 border-[#006B68]/40 bg-white shadow-inner">

@@ -30,7 +30,13 @@ const QUICK_PROMPTS = [
   'Mời bạn vào phòng họp trao đổi nhanh nhé',
 ];
 
-export const AgentChatTab: React.FC = () => {
+interface AgentChatTabProps {
+  mobileMode?: boolean;
+}
+
+export const AgentChatTab: React.FC<AgentChatTabProps> = ({
+  mobileMode = false,
+}) => {
   const agents = useOfficeStore((s) => s.agents);
   const selectedAgentId = useOfficeStore((s) => s.selectedAgentId);
   const chatMessages = useOfficeStore((s) => s.chatMessages);
@@ -93,18 +99,20 @@ export const AgentChatTab: React.FC = () => {
             {agents.length} Robot
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => setChatPanelOpen(false)}
-          className="rounded p-1 text-slate-400 transition hover:bg-white hover:text-[#006B68]"
-          title="Thu gọn khung Chat (có thể mở lại trên Header)"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+        {!mobileMode && (
+          <button
+            type="button"
+            onClick={() => setChatPanelOpen(false)}
+            className="rounded p-1 text-slate-400 transition hover:bg-white hover:text-[#006B68]"
+            title="Thu gọn khung Chat (có thể mở lại trên Header)"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       {/* 1. Agent Channel Selector Chips */}
-      <div className="border-b border-[#D4E7E5] bg-white p-2.5">
+      <div className={`border-b border-[#D4E7E5] bg-white ${mobileMode ? 'px-2.5 py-2' : 'p-2.5'}`}>
         <div className="mb-1.5 flex items-center justify-between">
           <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#006B68]">
             Chọn Chuyên viên AI để trò chuyện
@@ -133,7 +141,13 @@ export const AgentChatTab: React.FC = () => {
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5">
+        <div
+          className={
+            mobileMode
+              ? 'flex items-center gap-1.5 overflow-x-auto pb-1'
+              : 'grid grid-cols-2 gap-1.5'
+          }
+        >
           {agents.map((agent) => {
             const active = agent.id === activeAgent.id;
             const isWorking = agent.status === 'working';
@@ -142,7 +156,9 @@ export const AgentChatTab: React.FC = () => {
                 key={agent.id}
                 type="button"
                 onClick={() => selectAgent(agent.id)}
-                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left transition ${
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left transition ${
+                  mobileMode ? 'shrink-0' : ''
+                } ${
                   active
                     ? 'border-[#006B68] bg-[#006B68] text-white shadow-sm'
                     : 'border-[#DCEEEB] bg-[#F7FBFB] text-[#0F2F2E] hover:border-[#006B68]/60 hover:bg-[#E6F4F3]'
@@ -161,13 +177,15 @@ export const AgentChatTab: React.FC = () => {
                   <div className="truncate text-[11px] font-bold leading-tight">
                     {agent.name}
                   </div>
-                  <div
-                    className={`truncate text-[9.5px] ${
-                      active ? 'text-teal-100' : 'text-slate-500'
-                    }`}
-                  >
-                    {agent.role}
-                  </div>
+                  {!mobileMode && (
+                    <div
+                      className={`truncate text-[9.5px] ${
+                        active ? 'text-teal-100' : 'text-slate-500'
+                      }`}
+                    >
+                      {agent.role}
+                    </div>
+                  )}
                 </div>
               </button>
             );
@@ -281,6 +299,23 @@ export const AgentChatTab: React.FC = () => {
                     </a>
                   </div>
                 )}
+                {msg.videoUrl && (
+                  <div className="mt-2 space-y-1.5">
+                    <video
+                      controls
+                      src={msg.videoUrl}
+                      className="max-h-64 w-full rounded-xl border border-[#DCEEEB] bg-black"
+                    />
+                    <a
+                      href={msg.videoUrl}
+                      download={`${activeAgent.name.toLowerCase()}_omni_video.mp4`}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#006B68] px-2.5 py-1 text-[10px] font-bold text-[#FFC62F] hover:bg-[#005653]"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>Tải video .mp4</span>
+                    </a>
+                  </div>
+                )}
               </div>
               <span className="mt-0.5 px-1 text-[9.5px] text-slate-400">
                 {msg.timestamp}
@@ -365,7 +400,7 @@ export const AgentChatTab: React.FC = () => {
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/*,.pdf,.txt,.md,.json,.yaml,.yml,.csv,.log,.html,.htm,.css,.js,.ts,.tsx,.py,.sql,.xml,.sh,.bat,.ps1"
+            accept="image/*,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.pdf,.txt,.md,.json,.yaml,.yml,.csv,.log,.html,.htm,.css,.js,.ts,.tsx,.py,.sql,.xml,.sh,.bat,.ps1"
             onChange={handleFilePick}
             className="hidden"
           />
@@ -374,7 +409,7 @@ export const AgentChatTab: React.FC = () => {
             disabled={isTyping}
             onClick={() => fileInputRef.current?.click()}
             className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-[#BED9D6] bg-[#F8FCFC] text-[#006B68] transition hover:border-[#006B68] hover:bg-[#E6F4F3] disabled:opacity-50"
-            title="Đính kèm ảnh (PNG/JPG), PDF, mã nguồn hoặc file log"
+            title="Đính kèm ảnh (PNG/JPG), Video (.mp4 cho Omni 1.2 Flash), PDF, mã nguồn hoặc file log"
           >
             <Paperclip className="h-4 w-4" />
           </button>

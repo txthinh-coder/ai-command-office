@@ -16,6 +16,18 @@ export type OfficeTheme = 'dark' | 'light';
 
 export type OfficeDisplayMode = '3d' | '2d';
 
+export type UiLayoutMode = 'desktop' | 'mobile';
+
+export type MobileTab =
+  | 'office'
+  | 'control'
+  | 'chat'
+  | 'workflow'
+  | 'log'
+  | 'packet-tracer'
+  | 'office-docs'
+  | 'silicon-lab';
+
 export type ExecutionMode = 'demo' | 'live';
 
 export type ContextMode = 'compact' | 'full';
@@ -27,7 +39,7 @@ export interface AttachmentItem {
   name: string;
   mimeType: string;
   size: number;
-  kind: 'image' | 'text' | 'pdf';
+  kind: 'image' | 'text' | 'pdf' | 'video';
   textContent?: string;
   dataUrl?: string;
   base64?: string;
@@ -42,6 +54,7 @@ export interface ChatMessage {
   isLive?: boolean;
   attachments?: AttachmentItem[];
   imageDataUrl?: string;
+  videoUrl?: string;
 }
 
 export type ProviderGroup = 'gemini' | 'gpt_open' | 'ollama';
@@ -99,6 +112,7 @@ export type AIModel =
   | 'Gemini 4 Carbon'
   | 'Gemini Nano Banana 2.1 (Tạo Ảnh)'
   | 'Gemini 3.1 Flash-Lite Image (Tạo Ảnh Nhanh)'
+  | 'Gemini Omni 1.2 Flash (Video / Hoạt họa)'
   | 'Local Ollama - Qwen2.5';
 
 export const AI_MODELS: AIModel[] = [
@@ -115,6 +129,7 @@ export const AI_MODELS: AIModel[] = [
   'Gemini 4 Carbon',
   'Gemini Nano Banana 2.1 (Tạo Ảnh)',
   'Gemini 3.1 Flash-Lite Image (Tạo Ảnh Nhanh)',
+  'Gemini Omni 1.2 Flash (Video / Hoạt họa)',
   'Local Ollama - Qwen2.5',
 ];
 
@@ -143,6 +158,7 @@ export interface GeneratedArtifact {
   model: string;
   content: string;
   imageDataUrl?: string;
+  videoUrl?: string;
   mimeType?: string;
   createdAt: string;
   isLive: boolean;
